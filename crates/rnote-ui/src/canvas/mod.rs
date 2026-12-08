@@ -94,6 +94,9 @@ mod imp {
         pub(crate) picking_center: Cell<bool>,
         /// The AI assistant waits for a tap on the board (its "pick a point" button).
         pub(crate) picking_ai_point: Cell<bool>,
+        /// The board was pressed while picking: only the release of that press picks. A mouse
+        /// moving over the board without a button also comes as "up" and must not pick.
+        pub(crate) pick_pressed: Cell<bool>,
 
         pub(crate) last_export_dir: RefCell<Option<gio::File>>,
     }
@@ -194,6 +197,7 @@ mod imp {
                 text_input_enabled: Cell::new(false),
                 picking_center: Cell::new(false),
                 picking_ai_point: Cell::new(false),
+                pick_pressed: Cell::new(false),
 
                 last_export_dir: RefCell::new(None),
             }
@@ -1097,13 +1101,24 @@ impl RnCanvas {
         self.imp().picking_ai_point.get()
     }
 
+    /// Whether the board was pressed since picking started (see `pick_pressed`).
+    pub(crate) fn pick_pressed(&self) -> bool {
+        self.imp().pick_pressed.get()
+    }
+
+    pub(crate) fn set_pick_pressed(&self, pressed: bool) {
+        self.imp().pick_pressed.set(pressed);
+    }
+
     pub(crate) fn set_picking_ai_point(&self, picking: bool) {
         self.imp().picking_ai_point.set(picking);
+        self.imp().pick_pressed.set(false);
         self.update_pick_cursor();
     }
 
     pub(crate) fn set_picking_center(&self, picking: bool) {
         self.imp().picking_center.set(picking);
+        self.imp().pick_pressed.set(false);
         self.update_pick_cursor();
     }
 

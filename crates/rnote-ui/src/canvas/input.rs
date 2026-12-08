@@ -205,6 +205,14 @@ pub(crate) fn handle_pointer_controller_event(
                 PenState::Up => {
                     canvas.enable_drawing_cursor(false);
 
+                    // While picking, only the release of a press on the board picks: moving the
+                    // mouse over it (or a pen leaving it) without pressing first does nothing
+                    if (canvas.is_picking_ai_point() || canvas.is_picking_center())
+                        && !canvas.pick_pressed()
+                    {
+                        return (glib::Propagation::Stop, pen_state, stylus_active);
+                    }
+
                     if canvas.is_picking_ai_point() {
                         canvas.set_picking_ai_point(false);
                         if let Some(appwindow) = canvas
@@ -318,6 +326,9 @@ pub(crate) fn handle_pointer_controller_event(
                     let appwindow = canvas
                         .root()
                         .and_then(|r| r.downcast::<crate::RnAppWindow>().ok());
+                    if canvas.is_picking_ai_point() || canvas.is_picking_center() {
+                        canvas.set_pick_pressed(true);
+                    }
                     if canvas.is_picking_ai_point() {
                         // The ring follows the finger, the point is taken on release
                         if let Some(appwindow) = &appwindow {

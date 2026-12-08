@@ -88,7 +88,8 @@ impl Buildable for MathPointBuilder {
         if let Ok(layout) = cx
             .text()
             .new_text_layout(self.label.clone())
-            .font(piet::FontFamily::SANS_SERIF, 13.0 / zoom)
+            .font(piet::FontFamily::SERIF, 15.0 / zoom)
+            .default_attribute(piet::TextAttribute::Style(piet::FontStyle::Italic))
             .text_color(piet::Color::rgba8(28, 113, 216, 255))
             .build()
         {

@@ -67,6 +67,9 @@ pub struct ShaperConfig {
     /// Which polygon the triangle tool draws (triangle kinds, quadrilaterals, regular polygons).
     #[serde(default, rename = "math_shape_kind")]
     pub math_shape_kind: rnote_compose::builders::MathShapeKind,
+    /// New geometry lines and circles are bold (nét đậm), a thick solid line
+    #[serde(default, rename = "math_bold_lines")]
+    pub math_bold_lines: bool,
 }
 
 fn default_math_center_label() -> String {
@@ -99,6 +102,7 @@ impl Default for ShaperConfig {
             math_show_centers: false,
             math_show_points: true,
             math_shape_kind: Default::default(),
+            math_bold_lines: false,
         }
     }
 }

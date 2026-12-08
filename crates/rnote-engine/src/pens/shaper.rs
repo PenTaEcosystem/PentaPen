@@ -876,7 +876,7 @@ impl PenBehaviour for Shaper {
                             .collect();
                         let shapes_emitted = !shapes.is_empty();
                         let shaper_config = &engine_view.config.pens_config.shaper_config;
-                        let dash = math_line_style(shaper_config.smooth_options.line_style);
+                        let dash = math_line_style_for(shaper_config);
                         let show_points = shaper_config.math_show_points;
 
                         for mut shape in shapes {
@@ -1615,14 +1615,15 @@ fn figure_of(store: &crate::store::StrokeStore, key: StrokeKey) -> Option<&MathF
     }
 }
 
-/// Cycle solid -> dashed -> dotted -> dash-dot for the line or circle nearest to `pos` (within `threshold`),
+/// Cycle solid -> dashed -> dotted -> dash-dot -> bold for the line or circle nearest to `pos` (within `threshold`),
 /// or for all lines of the figure when the click was not on one (e.g. on a point).
 fn toggle_dashed(fig: &mut MathFigure, pos: Vector2, threshold: f64) {
     let flip = |s: LineStyle| match s {
         LineStyle::Solid => LineStyle::Dashed,
         LineStyle::Dashed => LineStyle::Dotted,
         LineStyle::Dotted => LineStyle::DashDot,
-        LineStyle::DashDot => LineStyle::Solid,
+        LineStyle::DashDot => LineStyle::Bold,
+        LineStyle::Bold => LineStyle::Solid,
     };
     let at = |id: PointId| fig.points.get(&id).map(|p| p.pos);
     let line = fig
@@ -1680,12 +1681,12 @@ fn toggle_dashed(fig: &mut MathFigure, pos: Vector2, threshold: f64) {
                 .lines
                 .values()
                 .map(|l| l.style)
-                .find(|&s| s != LineStyle::Solid)
+                .find(|s| s.is_dashed())
                 .or(fig.ellipses.first().map(|e| e.hidden_style))
                 .unwrap_or(LineStyle::Solid);
             let style = next(current);
             for l in fig.lines.values_mut() {
-                if l.style != LineStyle::Solid {
+                if l.style.is_dashed() {
                     l.style = style;
                 }
             }
@@ -2203,6 +2204,15 @@ pub(crate) fn math_line_style(style: rnote_compose::style::smooth::LineStyle) ->
     }
 }
 
+/// The style of new geometry lines: bold when chosen, else the shaper's dash.
+pub(crate) fn math_line_style_for(config: &crate::pens::pensconfig::ShaperConfig) -> LineStyle {
+    if config.math_bold_lines {
+        LineStyle::Bold
+    } else {
+        math_line_style(config.smooth_options.line_style)
+    }
+}
+
 /// Style a just-drawn figure and join it to the page: lines/circles take the chosen line style,
 /// points are hidden in "no points" mode, and a point drawn onto an existing point is merged
 /// into it (hidden, unnamed), so a line drawn from A starts at A instead of a second label there.
@@ -2214,19 +2224,25 @@ fn prepare_new_figure(
 ) {
     if fig.spatial {
         // A solid keeps its seen edges solid; its hidden edges take the chosen dash (dashed when
-        // "solid" is chosen). Its names (A, A', S...) move on to free letters when they are taken.
-        let hidden = if dash == LineStyle::Solid {
-            LineStyle::Dashed
-        } else {
+        // "solid" or "bold" is chosen; bold makes its seen edges bold). Its names (A, A', S...)
+        // move on to free letters when they are taken.
+        let hidden = if dash.is_dashed() {
             dash
+        } else {
+            LineStyle::Dashed
         };
         for l in fig.lines.values_mut() {
-            if l.style != LineStyle::Solid {
+            if l.style.is_dashed() {
                 l.style = hidden;
+            } else if dash == LineStyle::Bold {
+                l.style = LineStyle::Bold;
             }
         }
         for e in &mut fig.ellipses {
             e.hidden_style = hidden;
+            if dash == LineStyle::Bold {
+                e.style = LineStyle::Bold;
+            }
         }
         rename_spatial(fig, store);
         return;

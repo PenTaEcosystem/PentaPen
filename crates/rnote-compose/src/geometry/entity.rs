@@ -30,6 +30,15 @@ pub enum LineStyle {
     Dotted,
     /// Dash-dot line (axes of symmetry, hidden edges)
     DashDot,
+    /// Thick solid line (nét đậm)
+    Bold,
+}
+
+impl LineStyle {
+    /// Dashed, dotted or dash-dot: the styles of hidden and auxiliary lines.
+    pub fn is_dashed(self) -> bool {
+        matches!(self, Self::Dashed | Self::Dotted | Self::DashDot)
+    }
 }
 
 /// Type of line representation.

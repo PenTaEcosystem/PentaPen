@@ -145,11 +145,12 @@ fn shape_menu(shapes: &[(&str, &str)], icon: &str, tip: &str, hint: &str) -> Men
     mb
 }
 
-/// One button cycling solid -> dashed -> dotted -> dash-dot for the next shapes (math figures included).
-/// The line style for new lines and circles, picked from a drop-down list.
+/// The line style for new lines and circles, picked from a drop-down list. "Nét đậm" is a solid
+/// line drawn thick in geometry figures.
 fn line_style_button(appwindow: &RnAppWindow) -> MenuButton {
     use rnote_compose::style::smooth::LineStyle;
-    const STYLES: [(LineStyle, &str, &str); 4] = [
+    const BOLD: usize = 4;
+    const STYLES: [(LineStyle, &str, &str); 5] = [
         (LineStyle::Solid, "linestyle-solid-symbolic", "Nét liền"),
         (
             LineStyle::DashedEquidistant,
@@ -162,6 +163,7 @@ fn line_style_button(appwindow: &RnAppWindow) -> MenuButton {
             "linestyle-dashdot-symbolic",
             "Nét chấm gạch",
         ),
+        (LineStyle::Solid, "linestyle-bold-symbolic", "Nét đậm"),
     ];
     fn index_of(s: LineStyle) -> usize {
         match s {
@@ -182,14 +184,16 @@ fn line_style_button(appwindow: &RnAppWindow) -> MenuButton {
     let popover = Popover::builder().child(&list).build();
     let mb = MenuButton::builder().popover(&popover).build();
     mb.add_css_class("flat");
-    let current = appwindow
-        .engine_config()
-        .read()
-        .pens_config
-        .shaper_config
-        .smooth_options
-        .line_style;
-    show(&mb, index_of(current));
+    let current = {
+        let config = appwindow.engine_config().read();
+        let shaper = &config.pens_config.shaper_config;
+        if shaper.math_bold_lines {
+            BOLD
+        } else {
+            index_of(shaper.smooth_options.line_style)
+        }
+    };
+    show(&mb, current);
     for (i, (style, icon, name)) in STYLES.into_iter().enumerate() {
         let row = GtkBox::new(Orientation::Horizontal, 8);
         row.append(&gtk4::Image::from_icon_name(icon));
@@ -202,13 +206,12 @@ fn line_style_button(appwindow: &RnAppWindow) -> MenuButton {
             let (Some(appwindow), Some(mb)) = (w.upgrade(), mbw.upgrade()) else {
                 return;
             };
-            appwindow
-                .engine_config()
-                .write()
-                .pens_config
-                .shaper_config
-                .smooth_options
-                .update_line_style(style);
+            {
+                let mut config = appwindow.engine_config().write();
+                let shaper = &mut config.pens_config.shaper_config;
+                shaper.smooth_options.update_line_style(style);
+                shaper.math_bold_lines = i == BOLD;
+            }
             show(&mb, i);
             mb.popdown();
             appwindow

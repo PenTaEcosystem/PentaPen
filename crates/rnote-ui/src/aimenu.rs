@@ -120,7 +120,8 @@ const SYSTEM_PROMPT: &str = r#"You draw and edit plane-geometry figures on the c
 Reply with ONLY one JSON object (no markdown, no prose outside it):
 {"explanation": "<short answer in Vietnamese>",
  "replace": false,
- "points": [{"name": "A", "x": 0.0, "y": 0.0}],
+ "shapes": [{"kind": "triangle", "names": ["A", "B", "C"], "sides": {"AB": 4}, "angles": {"A": 60}}],
+ "points": [{"name": "E", "x": 0.0, "y": 0.0}],
  "lines": [{"p1": "A", "p2": "B", "style": "solid"}],
  "circles": [{"center": "O", "radius": 80.0}, {"center": "O", "through": "A"}],
  "right_angles": [{"vertex": "H", "arm1": "A", "arm2": "B"}],
@@ -135,24 +136,40 @@ Rules:
 - Coordinates are pixels measured from the anchor (0, 0), x to the right, y DOWNWARDS; existing points are given the same way.
   Center a new figure on (0, 0) and keep it inside the visible area given in the prompt (typical size 150-300 px).
   Never shift a new figure to keep clear of other drawings: the app itself puts it at the spot the user chose, or in free room on the screen.
-- Give coordinates only for free points (e.g. the vertices of a triangle). Every derived point must come from a construction so it is exact:
+- Triangles, quadrilaterals, regular polygons and circles go in "shapes" (see below), NEVER as hand-computed "points":
+  the app computes their exact coordinates from the lengths and angles. "points" are only for points the problem places freely.
+- Every derived point must come from a construction so it is exact:
   midpoint of [A,B]; altitude, median, bisector of [A,B,C] (from A to side BC, the foot is named `name`);
   perpendicular of [P,A,B] (foot of the perpendicular from P to line AB);
   centroid, orthocenter, circumcenter, incenter of [A,B,C]; circumcircle, incircle of [A,B,C] (center named `name`);
-  tangents of [P,O] with "names": ["B","C"] (tangents from P to the circle centered at O, put that circle in "circles").
+  tangents of [P,O] with "names": ["B","C"] (tangents from P to the circle centered at O, put that circle in "circles");
+  intersection of [A,B,C,D] (where lines AB and CD cross); point_on of [A,B] with "ratio" t (the point A + t·AB, e.g. AM = 1/3 AB is 0.3333);
+  reflect of [P,O] (symmetric of P through point O) or of [P,A,B] (symmetric of P through line AB);
+  parallel of [P,A,B] (the point `name` with P`name` parallel to AB and as long; the segment is drawn).
 - Constructions run in order and may use points created by earlier ones. Draw sides yourself with "lines".
 - When "Selected shape" is provided in the user prompt, your edits apply DIRECTLY to that selected shape in-place:
   - Keep `"replace": false` when adding constructions (altitude, median, bisector, circumcircle, incircle, tangents, etc.), adding lines/circles/points, restyling lines/circles, moving specific points (by listing them in `"points"` with new coordinates), resizing an existing circle (by listing its `"center"` and new `"radius"` in `"circles"`), renaming points (`"rename"`), or removing elements (`"remove_points"`, `"remove_lines"`, `"remove_circles"`).
   - Set `"replace": true` ONLY when the user asks to replace or redraw the entire selected shape into a completely different shape (e.g. "đổi thành hình vuông", "vẽ lại thành tam giác đều").
 - Respect requested lengths and angles. Lengths in cm use the "Scale" given in the user prompt.
 - Deleting (xoá, bỏ, gỡ): list what to delete in "remove_points" (a point with its lines and circles), "remove_lines" (by end point names) and "remove_circles" (by center name); draw nothing else. Without a selected shape this works on every figure on the canvas. "remove_all": true deletes ALL shapes on the canvas (xoá hết, xoá tất cả); use it only when the user asks to delete everything.
-- "style" (lines and circles) is "solid", "dashed", "dotted" or "dashdot"; use dashed for auxiliary lines.
+- "style" (lines and circles) is "solid", "dashed", "dotted", "dashdot" or "bold" (nét đậm, a thick solid line); use dashed for auxiliary lines, bold only when asked.
 - "ticks": 1, 2 or 3 on a line marks equal segments (kí hiệu các cạnh bằng nhau): equal sides get the same number, e.g. AB = AC both "ticks": 1; 0 removes the marks.
 - To change an existing line (e.g. "make AB dashed"), list it in "lines" with the new style: lines between existing points are restyled, not redrawn.
 - Intersections are added automatically.
 - "transforms" moves, scales or turns a WHOLE figure, named by any one of its points ("figure": "" is the selected shape):
   "dx", "dy" in pixels (y down), "scale" about its middle (2 = twice as big), "rotate" in degrees counterclockwise about its middle.
   Use it for "dời hình", "di chuyển hình", "phóng to", "thu nhỏ", "xoay hình" instead of moving points one by one.
+Exact shapes: "shapes": [{"kind": "right_triangle", "names": ["A", "B", "C"], "sides": {"AB": 3, "AC": 4}}]
+- kinds: "triangle", "right_triangle" (right angle at the first name unless "angles" says otherwise), "isosceles_triangle" (apex = first name, AB = AC),
+  "equilateral_triangle", "square", "rectangle", "rhombus", "parallelogram", "trapezoid", "isosceles_trapezoid", "right_trapezoid"
+  (bases AB and CD, right angles at A and D), "regular_polygon" (one name per vertex), "circle" ("names": ["O"], "radius" in cm).
+- "sides": lengths in cm by side name; "angles": degrees by vertex ("A") ; "height": cm, for trapezoids. Give only what the problem states: the app fills in the rest so the drawing looks usual.
+- Quadrilaterals are drawn counterclockwise from the bottom left (A, B at the bottom, C, D on top); a triangle ABC has BC at the bottom and A on top.
+- "x", "y": where the middle of the shape goes, from the anchor (leave 0, 0; put a second separate shape beside the first, e.g. "x": 350).
+- The sides are drawn, right angles and equal sides of isosceles/equilateral triangles are marked. Build on the shape's points with "constructions" and "lines".
+- Example: "Cho tam giác ABC vuông tại A, AB = 3cm, AC = 4cm, đường cao AH, trung tuyến AM" ->
+  {"explanation": "...", "shapes": [{"kind": "right_triangle", "names": ["A", "B", "C"], "sides": {"AB": 3, "AC": 4}}],
+   "constructions": [{"op": "altitude", "of": ["A", "B", "C"], "name": "H"}, {"op": "median", "of": ["A", "B", "C"], "name": "M"}]}
 Coordinate plane (hệ trục Oxy), function graphs (đồ thị hàm số), variation tables (bảng biến thiên):
 - "axes": {"x_min": -5, "x_max": 5, "y_min": -5, "y_max": 5, "unit": 40} draws Oxy with O at the anchor.
   With "axes" (or "graphs"), ALL "points" coordinates are in axis units with y UPWARDS: A(1; 2) is {"name": "A", "x": 1, "y": 2}.
@@ -195,6 +212,8 @@ struct GeometryJson {
     solids: Vec<JsonSolid>,
     /// Whole figures moved, scaled or turned
     transforms: Vec<JsonTransform>,
+    /// Polygons and circles built by the app from their lengths and angles
+    shapes: Vec<JsonShape>,
 }
 
 impl GeometryJson {
@@ -275,6 +294,442 @@ fn transform_figure(fig: &mut MathFigure, t: &JsonTransform) {
         fig.translate(Vector2::new(t.dx, t.dy));
     }
     fig.update_derived();
+}
+
+/// A polygon or circle the app builds from its measurements, so lengths and angles are exact.
+#[derive(serde::Deserialize, Debug, Default)]
+#[serde(default)]
+struct JsonShape {
+    kind: String,
+    names: Vec<String>,
+    /// Lengths in cm by side, e.g. {"AB": 4, "BC": 5}
+    sides: HashMap<String, f64>,
+    /// Angles in degrees by vertex, e.g. {"A": 90} (or "BAC")
+    angles: HashMap<String, f64>,
+    /// Height of a trapezoid, in cm
+    height: Option<f64>,
+    /// Radius of a circle, in cm
+    radius: Option<f64>,
+    /// Number of vertices of a regular polygon given without names
+    n: Option<usize>,
+    /// Where the middle of the shape goes, in pixels from the anchor
+    x: f64,
+    y: f64,
+}
+
+impl JsonShape {
+    /// The length of side `pq` (either way round), if given.
+    fn side(&self, p: &str, q: &str) -> Option<f64> {
+        let (pq, qp) = (
+            format!("{p}{q}").to_uppercase(),
+            format!("{q}{p}").to_uppercase(),
+        );
+        self.sides
+            .iter()
+            .find(|(k, _)| {
+                let k = k
+                    .chars()
+                    .filter(|c| !c.is_whitespace())
+                    .collect::<String>()
+                    .to_uppercase();
+                k == pq || k == qp
+            })
+            .map(|(_, &v)| v)
+            .filter(|v| v.is_finite() && *v > 0.0)
+    }
+
+    /// Any side length that is given.
+    fn any_side(&self) -> Option<f64> {
+        self.sides
+            .values()
+            .copied()
+            .find(|v| v.is_finite() && *v > 0.0)
+    }
+
+    /// The angle at vertex `p` in radians, given as "A" or as "BAC".
+    fn angle(&self, p: &str) -> Option<f64> {
+        let p = p.trim().to_uppercase();
+        self.angles
+            .iter()
+            .find(|(k, _)| {
+                let k = k.trim().to_uppercase();
+                let chars: Vec<char> = k.chars().collect();
+                k == p || (chars.len() == 3 && chars[1].to_string() == p)
+            })
+            .map(|(_, &v)| v)
+            .filter(|v| v.is_finite() && *v > 0.0 && *v < 180.0)
+            .map(f64::to_radians)
+    }
+}
+
+/// Sides (a = BC, b = CA, c = AB) and angles (radians, at A, B, C) of a triangle from what is
+/// known. What is missing is filled in so it looks like a usual drawing: a 5 cm side, a 60°
+/// angle between two given sides, or angles in the proportion 70 : 60 : 50.
+fn solve_triangle(
+    s: [Option<f64>; 3],
+    mut g: [Option<f64>; 3],
+) -> Result<([f64; 3], [f64; 3]), String> {
+    use std::f64::consts::PI;
+    let no_triangle = || "không có tam giác nào với các số đo này".to_string();
+    let from_sides = |s: [f64; 3]| -> Result<([f64; 3], [f64; 3]), String> {
+        let [a, b, c] = s;
+        if a + b <= c || b + c <= a || c + a <= b {
+            return Err(no_triangle());
+        }
+        let angle = |x: f64, y: f64, z: f64| {
+            ((y * y + z * z - x * x) / (2.0 * y * z))
+                .clamp(-1.0, 1.0)
+                .acos()
+        };
+        Ok((s, [angle(a, b, c), angle(b, c, a), angle(c, a, b)]))
+    };
+    let from_angles = |g: [f64; 3]| -> Result<([f64; 3], [f64; 3]), String> {
+        if g.iter().any(|x| *x <= 1e-9) {
+            return Err(no_triangle());
+        }
+        let (k, len) = (0..3)
+            .find_map(|i| s[i].map(|v| (i, v)))
+            .unwrap_or((2, 5.0));
+        let r = len / g[k].sin();
+        Ok(([r * g[0].sin(), r * g[1].sin(), r * g[2].sin()], g))
+    };
+    let known_g = g.iter().flatten().count();
+    let sum: f64 = g.iter().flatten().sum();
+    if known_g == 3 && (sum - PI).abs() > 1e-3 {
+        return Err("tổng ba góc phải bằng 180°".to_string());
+    }
+    if known_g == 2 {
+        if sum >= PI - 1e-9 {
+            return Err("tổng hai góc phải nhỏ hơn 180°".to_string());
+        }
+        let i = (0..3).find(|&i| g[i].is_none()).unwrap_or(0);
+        g[i] = Some(PI - sum);
+    }
+    if let [Some(a), Some(b), Some(c)] = s {
+        return from_sides([a, b, c]);
+    }
+    if let [Some(x), Some(y), Some(z)] = g {
+        return from_angles([x, y, z]);
+    }
+    if s.iter().flatten().count() == 2 {
+        let i = (0..3).find(|&i| s[i].is_none()).unwrap_or(0);
+        let (j, k) = ((i + 1) % 3, (i + 2) % 3);
+        if g[j].is_none() && g[k].is_none() {
+            // The angle between the two given sides
+            let (sj, sk) = (s[j].unwrap_or(5.0), s[k].unwrap_or(5.0));
+            let gi = g[i].unwrap_or(PI / 3.0);
+            let mut full = [0.0; 3];
+            full[i] = (sj * sj + sk * sk - 2.0 * sj * sk * gi.cos()).sqrt();
+            full[j] = sj;
+            full[k] = sk;
+            return from_sides(full);
+        }
+        // Two sides and the angle opposite one of them
+        let (j, k) = if g[j].is_some() { (j, k) } else { (k, j) };
+        let (sj, sk, gj) = (
+            s[j].unwrap_or(5.0),
+            s[k].unwrap_or(5.0),
+            g[j].unwrap_or(PI / 3.0),
+        );
+        let sin_k = sk * gj.sin() / sj;
+        if sin_k > 1.0 {
+            return Err(no_triangle());
+        }
+        let gk = sin_k.asin();
+        let mut full = [0.0; 3];
+        full[j] = gj;
+        full[k] = gk;
+        full[i] = PI - gj - gk;
+        return from_angles(full);
+    }
+    // Too little to fix the shape: the missing angles share what is left, in the usual proportion
+    let usual = [70f64, 60.0, 50.0].map(f64::to_radians);
+    let left = PI - sum;
+    if left <= 1e-9 {
+        return Err(no_triangle());
+    }
+    let share: f64 = (0..3).filter(|&i| g[i].is_none()).map(|i| usual[i]).sum();
+    from_angles([0, 1, 2].map(|i| g[i].unwrap_or(usual[i] * left / share)))
+}
+
+/// A shape worked out in cm (y down): its named vertices, whether they are joined as a closed
+/// polygon, the vertices marked as right angles, the sides marked equal, a circle's radius.
+#[derive(Debug)]
+struct Outline {
+    points: Vec<(String, Vector2)>,
+    closed: bool,
+    right_angles: Vec<usize>,
+    ticks: Vec<(usize, usize)>,
+    radius: Option<f64>,
+}
+
+/// The vertices of a shape the reply asks for, with exact lengths and angles.
+fn shape_outline(s: &JsonShape) -> Result<Outline, String> {
+    use std::f64::consts::PI;
+    const LETTERS: &str = "ABCDEFGHIJKL";
+    let kind = s.kind.trim().to_lowercase().replace([' ', '-'], "_");
+    let names = |n: usize| -> Result<Vec<String>, String> {
+        if s.names.is_empty() {
+            Ok(LETTERS.chars().take(n).map(String::from).collect())
+        } else if s.names.len() == n {
+            Ok(s.names.iter().map(|n| n.trim().to_string()).collect())
+        } else {
+            Err(format!("cần đúng {n} tên đỉnh"))
+        }
+    };
+    let polygon = |names: Vec<String>, pts: Vec<Vector2>| Outline {
+        points: names.into_iter().zip(pts).collect(),
+        closed: true,
+        right_angles: Vec::new(),
+        ticks: Vec::new(),
+        radius: None,
+    };
+    let v = Vector2::new;
+    let k = kind.as_str();
+    if k.contains("triangle") || k == "tam_giac" {
+        let n = names(3)?;
+        let mut sides = [
+            s.side(&n[1], &n[2]),
+            s.side(&n[2], &n[0]),
+            s.side(&n[0], &n[1]),
+        ];
+        let mut angles = [s.angle(&n[0]), s.angle(&n[1]), s.angle(&n[2])];
+        let (right, iso, equi) = (
+            k.contains("right"),
+            k.contains("isosceles"),
+            k.contains("equilateral"),
+        );
+        if right && !angles.iter().flatten().any(|a| (a - PI / 2.0).abs() < 1e-9) {
+            angles[0] = Some(PI / 2.0);
+        }
+        if iso {
+            // AB = AC, the apex is the first name
+            sides[1] = sides[1].or(sides[2]);
+            sides[2] = sides[2].or(sides[1]);
+            angles[1] = angles[1].or(angles[2]);
+            angles[2] = angles[2].or(angles[1]);
+            if angles[1].is_none() && !(sides.iter().all(Option::is_some)) {
+                let apex = angles[0].unwrap_or(50f64.to_radians());
+                angles[1] = Some((PI - apex) / 2.0);
+                angles[2] = angles[1];
+            }
+        }
+        if equi {
+            let side = sides.iter().flatten().next().copied();
+            sides = [None, None, side];
+            angles = [Some(PI / 3.0); 3];
+        }
+        let (len, ang) = solve_triangle(sides, angles)?;
+        // The base BC lies flat with B on the left, A above it
+        let apex = v(len[2] * ang[1].cos(), -len[2] * ang[1].sin());
+        let mut o = polygon(n, vec![apex, v(0.0, 0.0), v(len[0], 0.0)]);
+        o.right_angles = (0..3)
+            .filter(|&i| (ang[i] - PI / 2.0).abs() < 1e-6)
+            .collect();
+        if equi {
+            o.ticks = vec![(0, 1), (1, 2), (2, 0)];
+        } else if iso {
+            o.ticks = vec![(0, 1), (2, 0)];
+        }
+        return Ok(o);
+    }
+    // Quadrilaterals go counterclockwise from the bottom left: A, B at the bottom, C, D on top
+    let quad =
+        |pts: [Vector2; 4]| -> Result<Outline, String> { Ok(polygon(names(4)?, pts.to_vec())) };
+    match k {
+        "square" | "hinh_vuong" => {
+            let a = s.any_side().unwrap_or(4.0);
+            quad([v(0.0, 0.0), v(a, 0.0), v(a, -a), v(0.0, -a)])
+        }
+        "rectangle" | "hinh_chu_nhat" => {
+            let n = names(4)?;
+            let w = s.side(&n[0], &n[1]).or(s.side(&n[2], &n[3])).unwrap_or(5.0);
+            let h = s.side(&n[1], &n[2]).or(s.side(&n[0], &n[3])).unwrap_or(3.0);
+            quad([v(0.0, 0.0), v(w, 0.0), v(w, -h), v(0.0, -h)])
+        }
+        "rhombus" | "parallelogram" | "hinh_thoi" | "hinh_binh_hanh" => {
+            let n = names(4)?;
+            let rhombus = k == "rhombus" || k == "hinh_thoi";
+            let w = if rhombus {
+                s.any_side().unwrap_or(4.0)
+            } else {
+                s.side(&n[0], &n[1]).or(s.side(&n[2], &n[3])).unwrap_or(5.0)
+            };
+            let d = if rhombus {
+                w
+            } else {
+                s.side(&n[0], &n[3]).or(s.side(&n[1], &n[2])).unwrap_or(3.0)
+            };
+            let alpha = s
+                .angle(&n[0])
+                .or(s.angle(&n[2]))
+                .or(s.angle(&n[1]).or(s.angle(&n[3])).map(|b| PI - b))
+                .unwrap_or(PI / 3.0);
+            let top = v(d * alpha.cos(), -d * alpha.sin());
+            quad([v(0.0, 0.0), v(w, 0.0), v(w, 0.0) + top, top])
+        }
+        "trapezoid" | "isosceles_trapezoid" | "right_trapezoid" | "hinh_thang" => {
+            let n = names(4)?;
+            let (right, iso) = (k.contains("right"), k.contains("isosceles"));
+            let w = s.side(&n[0], &n[1]).unwrap_or(6.0);
+            let t = s.side(&n[2], &n[3]).unwrap_or(w / 2.0);
+            let leg = s.side(&n[0], &n[3]);
+            let h = s
+                .height
+                .filter(|h| h.is_finite() && *h > 0.0)
+                .or(if right { leg } else { None })
+                .or_else(|| {
+                    let off = (w - t) / 2.0;
+                    leg.filter(|_| iso)
+                        .map(|l| (l * l - off * off).sqrt())
+                        .filter(|h| h.is_finite() && *h > 0.0)
+                })
+                .unwrap_or(3.0);
+            let dx = if right {
+                0.0
+            } else if iso {
+                (w - t) / 2.0
+            } else if let Some(a) = s.angle(&n[0]) {
+                h / a.tan()
+            } else {
+                (w - t) * 0.3
+            };
+            let mut o = quad([v(0.0, 0.0), v(w, 0.0), v(dx + t, -h), v(dx, -h)])?;
+            if right {
+                o.right_angles = vec![0, 3];
+            }
+            Ok(o)
+        }
+        "regular_polygon" | "polygon" | "da_giac_deu" => {
+            let count = if s.names.is_empty() {
+                s.n.unwrap_or(6)
+            } else {
+                s.names.len()
+            };
+            if !(3..=12).contains(&count) {
+                return Err("đa giác đều cần 3 đến 12 đỉnh".to_string());
+            }
+            let n = names(count)?;
+            let a = s.any_side().unwrap_or(3.0);
+            // Bottom side first, then turning counterclockwise on screen
+            let turn = 2.0 * PI / count as f64;
+            let mut p = v(0.0, 0.0);
+            let pts = (0..count)
+                .map(|i| {
+                    let here = p;
+                    let dir = i as f64 * turn;
+                    p += v(dir.cos(), -dir.sin()) * a;
+                    here
+                })
+                .collect();
+            Ok(polygon(n, pts))
+        }
+        "circle" | "duong_tron" => {
+            let name = s
+                .names
+                .first()
+                .map(|n| n.trim().to_string())
+                .unwrap_or_else(|| "O".to_string());
+            Ok(Outline {
+                points: vec![(name, v(0.0, 0.0))],
+                closed: false,
+                right_angles: Vec::new(),
+                ticks: Vec::new(),
+                radius: Some(
+                    s.radius
+                        .or(s.any_side())
+                        .filter(|r| r.is_finite() && *r > 0.0)
+                        .unwrap_or(3.0),
+                ),
+            })
+        }
+        _ => Err("không biết hình này".to_string()),
+    }
+}
+
+/// Turn the reply's "shapes" into points (pixels from the anchor), sides, equal marks and
+/// right-angle marks, computed here instead of by the model. Returns what could not be built.
+fn expand_shapes(geom: &mut GeometryJson, cm: f64) -> Vec<String> {
+    let shapes = std::mem::take(&mut geom.shapes);
+    if shapes.is_empty() {
+        return Vec::new();
+    }
+    if geom.on_axes() {
+        return vec!["hình dựng sẵn không vẽ chung với hệ trục".to_string()];
+    }
+    let key = |n: &str| n.trim().to_uppercase();
+    let mut warnings = Vec::new();
+    for shape in &shapes {
+        let o = match shape_outline(shape) {
+            Ok(o) => o,
+            Err(e) => {
+                warnings.push(format!("{}: {e}", shape.kind));
+                continue;
+            }
+        };
+        let (mut lo, mut hi) = (o.points[0].1, o.points[0].1);
+        for (_, p) in &o.points {
+            lo = lo.min(*p);
+            hi = hi.max(*p);
+        }
+        let middle = (lo + hi) * 0.5;
+        let at = |p: Vector2| (p - middle) * cm + Vector2::new(shape.x, shape.y);
+        let names: Vec<String> = o.points.iter().map(|(n, _)| n.clone()).collect();
+        // The shape decides where its vertices are
+        geom.points
+            .retain(|p| !names.iter().any(|n| key(n) == key(&p.name)));
+        for (name, p) in &o.points {
+            let p = at(*p);
+            geom.points.push(JsonPoint {
+                name: name.clone(),
+                x: p.x,
+                y: p.y,
+            });
+        }
+        if o.closed {
+            for i in 0..names.len() {
+                let j = (i + 1) % names.len();
+                let ticks = o
+                    .ticks
+                    .iter()
+                    .any(|&(a, b)| (a, b) == (i, j) || (a, b) == (j, i))
+                    .then_some(1u8);
+                let same = |l: &JsonLine| {
+                    let (a, b) = (key(&l.p1), key(&l.p2));
+                    (a == key(&names[i]) && b == key(&names[j]))
+                        || (a == key(&names[j]) && b == key(&names[i]))
+                };
+                // A side the reply lists itself keeps its style
+                if let Some(l) = geom.lines.iter_mut().find(|l| same(l)) {
+                    l.ticks = l.ticks.or(ticks);
+                } else {
+                    geom.lines.push(JsonLine {
+                        p1: names[i].clone(),
+                        p2: names[j].clone(),
+                        style: None,
+                        ticks,
+                    });
+                }
+            }
+        }
+        for &i in &o.right_angles {
+            let n = names.len();
+            geom.right_angles.push(JsonRightAngle {
+                vertex: names[i].clone(),
+                arm1: names[(i + n - 1) % n].clone(),
+                arm2: names[(i + 1) % n].clone(),
+            });
+        }
+        if let Some(r) = o.radius {
+            geom.circles.push(JsonCircle {
+                center: names[0].clone(),
+                radius: Some(r * cm),
+                through: None,
+                style: None,
+            });
+        }
+    }
+    warnings
 }
 
 #[derive(serde::Deserialize, Debug, Clone)]
@@ -441,7 +896,9 @@ struct JsonCircle {
 /// "dashed" / "dash" / "nét đứt" ... -> a line style; None when not given or not understood.
 fn line_style(style: Option<&str>) -> Option<LineStyle> {
     let s = style?.to_lowercase();
-    if s.contains("dashdot") || s.contains("dash-dot") || s.contains("chấm gạch") {
+    if s.contains("bold") || s.contains("thick") || s.contains("đậm") {
+        Some(LineStyle::Bold)
+    } else if s.contains("dashdot") || s.contains("dash-dot") || s.contains("chấm gạch") {
         Some(LineStyle::DashDot)
     } else if s.contains("dash") || s.contains("đứt") {
         Some(LineStyle::Dashed)
@@ -471,6 +928,9 @@ struct JsonConstruction {
     /// Names of several created points, e.g. the two tangent points
     #[serde(default)]
     names: Vec<String>,
+    /// Where a "point_on" point sits on its segment: 0 at the first point, 1 at the second
+    #[serde(default)]
+    ratio: Option<f64>,
 }
 
 /// The JSON object in a model reply, tolerating markdown fences or text around it.
@@ -609,6 +1069,17 @@ fn remove_elements(fig: &mut MathFigure, geom: &GeometryJson) -> bool {
         });
     }
     (fig.points.len(), fig.lines.len(), fig.circles.len()) != before
+}
+
+/// Where lines AB and CD cross; None when they are parallel.
+fn line_line(a: Vector2, b: Vector2, c: Vector2, d: Vector2) -> Option<Vector2> {
+    let (r, q) = (b - a, d - c);
+    let den = r.x * q.y - r.y * q.x;
+    if den.abs() < 1e-9 * r.length() * q.length().max(1e-12) {
+        return None;
+    }
+    let t = ((c - a).x * q.y - (c - a).y * q.x) / den;
+    Some(a + r * t)
 }
 
 /// Apply `GeometryJson` operations directly onto an existing (or new) `MathFigure`.
@@ -866,6 +1337,91 @@ fn apply_geometry_to_figure(
                     None => warnings.push(format!("tangents: không có đường tròn tâm {}", c.of[1])),
                 }
                 None
+            }
+            ("intersection", &[a, b, c2, d]) => {
+                let at = |id: PointId| fig.points[&id].pos;
+                match line_line(at(a), at(b), at(c2), at(d)) {
+                    Some(p) => {
+                        let id = fig.add_point(p, Some(name.unwrap_or("I").to_string()));
+                        fig.derive(
+                            id,
+                            rnote_compose::geometry::Derivation::LineLine { a, b, c: c2, d },
+                        );
+                        Some(id)
+                    }
+                    None => {
+                        warnings.push(format!(
+                            "{}{} và {}{} song song, không cắt nhau",
+                            c.of[0], c.of[1], c.of[2], c.of[3]
+                        ));
+                        None
+                    }
+                }
+            }
+            ("point_on", &[a, b]) => {
+                let t = c.ratio.filter(|t| t.is_finite()).unwrap_or(0.5);
+                let p = fig.points[&a].pos + (fig.points[&b].pos - fig.points[&a].pos) * t;
+                let id = fig.add_point(p, Some(name.unwrap_or("M").to_string()));
+                fig.derive(
+                    id,
+                    rnote_compose::geometry::Derivation::Affine { a, b, u: t, v: 0.0 },
+                );
+                Some(id)
+            }
+            ("reflect" | "symmetric", &[p, o]) => {
+                let q = fig.points[&o].pos * 2.0 - fig.points[&p].pos;
+                let id = fig.add_point(q, Some(name.unwrap_or("P'").to_string()));
+                fig.derive(
+                    id,
+                    rnote_compose::geometry::Derivation::Affine {
+                        a: p,
+                        b: o,
+                        u: 2.0,
+                        v: 0.0,
+                    },
+                );
+                Some(id)
+            }
+            ("reflect" | "symmetric", &[p, a, b]) => {
+                // Through the hidden foot H of the perpendicular: the image is P + 2·PH
+                let (pp, pa, pb) = (fig.points[&p].pos, fig.points[&a].pos, fig.points[&b].pos);
+                let d = pb - pa;
+                let foot = pa + d * ((pp - pa).dot(d) / d.length_squared().max(1e-12));
+                let h = fig.add_point(foot, None);
+                if let Some(hp) = fig.points.get_mut(&h) {
+                    hp.visible = false;
+                }
+                fig.derive(h, rnote_compose::geometry::Derivation::Foot { p, a, b });
+                let id = fig.add_point(foot * 2.0 - pp, Some(name.unwrap_or("P'").to_string()));
+                fig.derive(
+                    id,
+                    rnote_compose::geometry::Derivation::Affine {
+                        a: p,
+                        b: h,
+                        u: 2.0,
+                        v: 0.0,
+                    },
+                );
+                Some(id)
+            }
+            ("parallel", &[p, a, b]) => {
+                // P + AB: the segment from P is parallel to AB and as long
+                let q = fig.points[&p].pos + fig.points[&b].pos - fig.points[&a].pos;
+                let id = fig.add_point(q, Some(name.unwrap_or("Q").to_string()));
+                fig.derive(
+                    id,
+                    rnote_compose::geometry::Derivation::Frame {
+                        o: a,
+                        a: p,
+                        b,
+                        c: a,
+                        u: 1.0,
+                        v: 1.0,
+                        w: 0.0,
+                    },
+                );
+                fig.add_segment(p, id);
+                Some(id)
             }
             _ => {
                 warnings.push(format!(
@@ -2024,6 +2580,14 @@ impl RnAiMenu {
             };
 
             let explanation = geom.explanation.clone().unwrap_or_default();
+            // Polygons and circles from their measurements, before anything uses their points
+            let shape_warnings = expand_shapes(&mut geom, cm);
+            if !shape_warnings.is_empty() {
+                this.append_ai_message(&format!(
+                    "<i>Không dựng được: {}</i>",
+                    glib::markup_escape_text(&shape_warnings.join("; "))
+                ));
+            }
             // Pixels from the anchor become page coordinates (axis units are turned when the
             // plane is drawn)
             if !geom.on_axes() {
@@ -2401,6 +2965,8 @@ mod tests {
         assert_eq!(line_style(Some("nét đứt")), Some(LineStyle::Dashed));
         assert_eq!(line_style(Some("dotted")), Some(LineStyle::Dotted));
         assert_eq!(line_style(Some("solid")), Some(LineStyle::Solid));
+        assert_eq!(line_style(Some("bold")), Some(LineStyle::Bold));
+        assert_eq!(line_style(Some("nét đậm")), Some(LineStyle::Bold));
         assert_eq!(line_style(None), None);
 
         let reply = r#"{"points": [{"name": "A", "x": 0, "y": 0}, {"name": "B", "x": 100, "y": 0}],
@@ -2543,5 +3109,120 @@ mod tests {
         assert!((pos(&fig, a) - before - Vector2::new(10.0, -20.0)).length() < 1e-9);
         // The midpoint stays the midpoint
         assert!((pos(&fig, m) - (pos(&fig, a) + pos(&fig, b)) * 0.5).length() < 1e-9);
+    }
+
+    #[test]
+    fn triangles_are_solved_from_what_the_problem_gives() {
+        let deg = f64::to_radians;
+        // Right at A with legs 3 and 4: the hypotenuse is 5
+        let (s, g) =
+            solve_triangle([None, Some(4.0), Some(3.0)], [Some(deg(90.0)), None, None]).unwrap();
+        assert!((s[0] - 5.0).abs() < 1e-9);
+        assert!((g[1] - (4.0f64 / 5.0).asin()).abs() < 1e-9);
+        // Three sides
+        let (_, g) = solve_triangle([Some(5.0), Some(5.0), Some(5.0)], [None; 3]).unwrap();
+        assert!(g.iter().all(|a| (a - deg(60.0)).abs() < 1e-9));
+        // A side and the two angles on it
+        let (s, g) = solve_triangle(
+            [Some(6.0), None, None],
+            [None, Some(deg(45.0)), Some(deg(45.0))],
+        )
+        .unwrap();
+        assert!((g[0] - deg(90.0)).abs() < 1e-9);
+        assert!((s[1] - s[2]).abs() < 1e-9 && (s[1] - 6.0 / 2f64.sqrt()).abs() < 1e-9);
+        // Impossible ones are refused
+        assert!(solve_triangle([Some(1.0), Some(2.0), Some(5.0)], [None; 3]).is_err());
+        assert!(solve_triangle([None; 3], [Some(deg(100.0)), Some(deg(90.0)), None]).is_err());
+        // Nothing given still draws a triangle
+        let (s, g) = solve_triangle([None; 3], [None; 3]).unwrap();
+        assert!((g.iter().sum::<f64>() - std::f64::consts::PI).abs() < 1e-9);
+        assert!((s[2] - 5.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn shapes_have_the_lengths_and_angles_asked_for() {
+        let cm = 40.0;
+        let mut geom = parse_geometry(
+            r#"{"shapes": [
+                 {"kind": "right_triangle", "names": ["A", "B", "C"], "sides": {"AB": 3, "AC": 4}},
+                 {"kind": "square", "names": ["M", "N", "P", "Q"], "sides": {"MN": 2}, "x": 400},
+                 {"kind": "isosceles_trapezoid", "names": ["D", "E", "F", "G"],
+                  "sides": {"DE": 6, "FG": 2}, "height": 3, "x": -400},
+                 {"kind": "circle", "names": ["O"], "radius": 2.5, "y": 300},
+                 {"kind": "dodecahedron"}],
+               "points": [{"name": "A", "x": 999, "y": 999}],
+               "lines": [{"p1": "B", "p2": "C", "style": "dashed"}]}"#,
+        )
+        .unwrap();
+        let warnings = expand_shapes(&mut geom, cm);
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        let (fig, warnings) = build_figure(&geom, &[]);
+        assert!(warnings.is_empty(), "{warnings:?}");
+        let p = |n: &str| fig.points[&fig.find_point_by_label(n).unwrap()].pos;
+        let len = |a: &str, b: &str| (p(a) - p(b)).length() / cm;
+        assert!((len("A", "B") - 3.0).abs() < 1e-9);
+        assert!((len("A", "C") - 4.0).abs() < 1e-9);
+        assert!((len("B", "C") - 5.0).abs() < 1e-9);
+        assert!((p("B") - p("A")).dot(p("C") - p("A")).abs() < 1e-6);
+        // The shape decides where A is, BC is on the bottom, A on top
+        assert!(p("A").y < p("B").y && (p("B").y - p("C").y).abs() < 1e-9);
+        assert_eq!(fig.right_angles.len(), 1);
+        // The side the reply listed keeps its style, no side is drawn twice
+        let bc = fig.lines.values().filter(|l| {
+            let ends = [l.p1, l.p2];
+            ends.contains(&fig.find_point_by_label("B").unwrap())
+                && ends.contains(&fig.find_point_by_label("C").unwrap())
+        });
+        let bc: Vec<_> = bc.collect();
+        assert_eq!(bc.len(), 1);
+        assert_eq!(bc[0].style, LineStyle::Dashed);
+        // Square and trapezoid
+        for (a, b) in [("M", "N"), ("N", "P"), ("P", "Q"), ("Q", "M")] {
+            assert!((len(a, b) - 2.0).abs() < 1e-9);
+        }
+        assert!((len("M", "P") - 2.0 * 2f64.sqrt()).abs() < 1e-9);
+        assert!((len("D", "E") - 6.0).abs() < 1e-9 && (len("F", "G") - 2.0).abs() < 1e-9);
+        assert!((len("D", "G") - len("E", "F")).abs() < 1e-9);
+        assert!(((p("D").y - p("G").y) / cm - 3.0).abs() < 1e-9);
+        // Circle of radius 2.5 cm
+        let circle = fig.circles.values().next().unwrap();
+        assert!((circle.radius / cm - 2.5).abs() < 1e-9);
+        // Shapes are side by side, not on top of each other
+        assert!(p("M").x > p("C").x && p("E").x < p("B").x);
+    }
+
+    #[test]
+    fn intersection_ratio_reflection_and_parallel() {
+        let geom = parse_geometry(
+            r#"{"points": [{"name": "A", "x": 0, "y": 0}, {"name": "B", "x": 300, "y": 0},
+                           {"name": "C", "x": 0, "y": 300}, {"name": "D", "x": 300, "y": 300}],
+                "constructions": [
+                  {"op": "intersection", "of": ["A", "D", "B", "C"], "name": "I"},
+                  {"op": "point_on", "of": ["A", "B"], "ratio": 0.3333333333333333, "name": "E"},
+                  {"op": "reflect", "of": ["E", "I"], "name": "F"},
+                  {"op": "reflect", "of": ["C", "A", "B"], "name": "G"},
+                  {"op": "parallel", "of": ["C", "A", "B"], "name": "K"},
+                  {"op": "intersection", "of": ["A", "B", "C", "D"], "name": "Z"}]}"#,
+        )
+        .unwrap();
+        let (fig, warnings) = build_figure(&geom, &[]);
+        // AB and CD are parallel
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        let p = |n: &str| fig.points[&fig.find_point_by_label(n).unwrap()].pos;
+        assert!((p("I") - Vector2::new(150.0, 150.0)).length() < 1e-9);
+        assert!((p("E") - Vector2::new(100.0, 0.0)).length() < 1e-6);
+        assert!((p("F") - Vector2::new(200.0, 300.0)).length() < 1e-6);
+        assert!((p("G") - Vector2::new(0.0, -300.0)).length() < 1e-6);
+        assert!((p("K") - Vector2::new(300.0, 300.0)).length() < 1e-6);
+        // CK is drawn
+        let (c, k) = (
+            fig.find_point_by_label("C").unwrap(),
+            fig.find_point_by_label("K").unwrap(),
+        );
+        assert!(
+            fig.lines
+                .values()
+                .any(|l| (l.p1, l.p2) == (c, k) || (l.p1, l.p2) == (k, c))
+        );
     }
 }

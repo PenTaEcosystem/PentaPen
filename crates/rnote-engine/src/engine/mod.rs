@@ -1024,14 +1024,8 @@ impl Engine {
         label: Option<String>,
         radius: f64,
     ) -> WidgetFlags {
-        let style = crate::pens::shaper::math_line_style(
-            self.config
-                .read()
-                .pens_config
-                .shaper_config
-                .smooth_options
-                .line_style,
-        );
+        let style =
+            crate::pens::shaper::math_line_style_for(&self.config.read().pens_config.shaper_config);
         let label = label.filter(|l| !l.trim().is_empty());
         if let Some((key, pid)) = on
             && let Some(crate::strokes::Stroke::ShapeStroke(ss)) = self.store.get_stroke_mut(key)
@@ -1638,6 +1632,7 @@ impl Engine {
                 rnote_compose::geometry::LineStyle::Dashed => "dashed",
                 rnote_compose::geometry::LineStyle::Dotted => "dotted",
                 rnote_compose::geometry::LineStyle::DashDot => "dashdot",
+                rnote_compose::geometry::LineStyle::Bold => "bold",
             };
             lines_desc.push(format!("{n1}-{n2}({st})"));
         }

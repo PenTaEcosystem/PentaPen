@@ -18,6 +18,16 @@ pub fn draw_math_figure(
     let dashed_style = StrokeStyle::new().dash_pattern(&[6.0, 4.0]);
     let dotted_style = StrokeStyle::new().dash_pattern(&[2.0, 3.0]);
     let dashdot_style = StrokeStyle::new().dash_pattern(&[9.0, 3.0, 2.0, 3.0]);
+    // The dash pattern and width of each line style; bold is a thicker solid line
+    let (solid, dashed, dotted, dashdot) =
+        (&solid_style, &dashed_style, &dotted_style, &dashdot_style);
+    let styled = move |s: LineStyle| match s {
+        LineStyle::Solid => (solid, stroke_width),
+        LineStyle::Bold => (solid, stroke_width * 2.2),
+        LineStyle::Dashed => (dashed, stroke_width),
+        LineStyle::Dotted => (dotted, stroke_width),
+        LineStyle::DashDot => (dashdot, stroke_width),
+    };
 
     // 1. Draw Lines
     for line in figure.lines.values() {
@@ -30,14 +40,8 @@ pub fn draw_math_figure(
                 kurbo::Point::new(p2.pos.x, p2.pos.y),
             );
 
-            let style = match line.style {
-                LineStyle::Solid => &solid_style,
-                LineStyle::Dashed => &dashed_style,
-                LineStyle::Dotted => &dotted_style,
-                LineStyle::DashDot => &dashdot_style,
-            };
-
-            cx.stroke_styled(kurbo_line, &stroke_brush, stroke_width, style);
+            let (style, width) = styled(line.style);
+            cx.stroke_styled(kurbo_line, &stroke_brush, width, style);
 
             // Draw tick marks if any
             if line.tick_marks > 0 {
@@ -72,13 +76,8 @@ pub fn draw_math_figure(
         }
         if let Some(c) = figure.points.get(&circ.center) {
             let circle = kurbo::Circle::new(kurbo::Point::new(c.pos.x, c.pos.y), circ.radius);
-            let style = match circ.style {
-                LineStyle::Solid => &solid_style,
-                LineStyle::Dashed => &dashed_style,
-                LineStyle::Dotted => &dotted_style,
-                LineStyle::DashDot => &dashdot_style,
-            };
-            cx.stroke_styled(circle, &stroke_brush, stroke_width, style);
+            let (style, width) = styled(circ.style);
+            cx.stroke_styled(circle, &stroke_brush, width, style);
         }
     }
 
@@ -96,14 +95,8 @@ pub fn draw_math_figure(
                 k += 1;
                 path.line_to(kurbo::Point::new(pts[k].0.x, pts[k].0.y));
             }
-            let style = if hidden { e.hidden_style } else { e.style };
-            let style = match style {
-                LineStyle::Solid => &solid_style,
-                LineStyle::Dashed => &dashed_style,
-                LineStyle::Dotted => &dotted_style,
-                LineStyle::DashDot => &dashdot_style,
-            };
-            cx.stroke_styled(path, &stroke_brush, stroke_width, style);
+            let (style, width) = styled(if hidden { e.hidden_style } else { e.style });
+            cx.stroke_styled(path, &stroke_brush, width, style);
         }
     }
 
@@ -170,12 +163,13 @@ pub fn draw_math_figure(
             }
         }
 
-        // Point label
+        // Point label, in italic serif capitals like the textbooks
         if let Some(ref text) = pt.label {
             if let Ok(layout) = cx
                 .text()
                 .new_text_layout(text.clone())
-                .font(piet::FontFamily::SANS_SERIF, 13.0)
+                .font(piet::FontFamily::SERIF, 15.0)
+                .default_attribute(piet::TextAttribute::Style(piet::FontStyle::Italic))
                 .text_color(stroke_color.clone())
                 .build()
             {

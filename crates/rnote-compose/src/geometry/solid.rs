@@ -668,6 +668,7 @@ impl MathFigure {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::shapes::Shapeable;
 
     fn hidden_edges(fig: &MathFigure) -> Vec<String> {
         let name = |id: &PointId| fig.points[id].label.clone().unwrap_or_default();

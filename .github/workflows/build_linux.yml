@@ -27,7 +27,7 @@ jobs:
       - name: Set names
         id: names
         run: |
-          version=$(sed -n "s/^project('rnote'.*version: '\([^']*\)'.*/\1/p" meson.build)
+          version=$(sed -n "s/^project('rnote'.*[ ,]version: '\([^']*\)'.*/\1/p" meson.build)
           echo "bundle=PentaPen-$version-linux-x86_64.flatpak" >> "$GITHUB_OUTPUT"
 
       - name: Build flatpak

@@ -21,7 +21,9 @@ win_build_environment_path = get_option('win-build-environment-path')
 win_installer_name = get_option('win-installer-name')
 
 app_name = 'rnote'
-app_name_capitalized = 'Rnote'
+# Shown to people: window title, About, installer, shortcuts, desktop entry. The ids and
+# app_name, the app id and file names stay 'rnote' so settings and installs carry over.
+app_name_capitalized = 'PentaPen'
 cli_name = 'rnote-cli'
 base_id = 'com.github.flxzt.' + app_name
 app_website = 'https://rnote.flxzt.net'

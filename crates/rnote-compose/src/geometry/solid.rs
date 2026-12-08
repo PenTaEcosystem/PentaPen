@@ -470,8 +470,8 @@ impl MathFigure {
             }
         };
         if spec.diagonals && base.len() == 4 {
-            inner(self, base[0], base[2]);
-            inner(self, base[1], base[3]);
+            inner(&mut *self, base[0], base[2]);
+            inner(&mut *self, base[1], base[3]);
         }
         if let Some(foot) = spec.foot.as_ref().filter(|f| !f.trim().is_empty()) {
             // The center of the base; for a pyramid the height from the apex ends there

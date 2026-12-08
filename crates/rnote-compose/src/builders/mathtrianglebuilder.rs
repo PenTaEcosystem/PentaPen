@@ -1,7 +1,7 @@
 // MathTriangleBuilder: Interactive builder for triangles with classical centers
 use super::buildable::{Buildable, BuilderCreator, BuilderProgress};
 use crate::eventresult::EventPropagation;
-use crate::geometry::MathFigure;
+use crate::geometry::{MathFigure, SolidKind, SolidSpec};
 use crate::penevent::{KeyboardKey, PenEvent, PenState};
 use crate::penpath::Element;
 use crate::style::{Composer, indicators};
@@ -38,6 +38,42 @@ pub enum MathShapeKind {
     Pentagon,
     /// Regular hexagon
     Hexagon,
+    /// Cube ABCD.A'B'C'D'
+    Cube,
+    /// Rectangular box ABCD.A'B'C'D'
+    Cuboid,
+    /// Triangular prism ABC.A'B'C'
+    TriangularPrism,
+    /// Tetrahedron ABCD
+    Tetrahedron,
+    /// Triangular pyramid S.ABC
+    TriangularPyramid,
+    /// Square pyramid S.ABCD
+    SquarePyramid,
+    /// Cone
+    Cone,
+    /// Cylinder
+    Cylinder,
+    /// Sphere
+    Sphere,
+}
+
+impl MathShapeKind {
+    /// The solid in space this kind draws, if it is one.
+    pub fn solid(self) -> Option<SolidKind> {
+        Some(match self {
+            Self::Cube => SolidKind::Cube,
+            Self::Cuboid => SolidKind::Cuboid,
+            Self::TriangularPrism => SolidKind::TriangularPrism,
+            Self::Tetrahedron => SolidKind::Tetrahedron,
+            Self::TriangularPyramid => SolidKind::TriangularPyramid,
+            Self::SquarePyramid => SolidKind::SquarePyramid,
+            Self::Cone => SolidKind::Cone,
+            Self::Cylinder => SolidKind::Cylinder,
+            Self::Sphere => SolidKind::Sphere,
+            _ => return None,
+        })
+    }
 }
 
 /// Interactive builder for triangles and other polygons made of figure points and segments.
@@ -76,15 +112,23 @@ impl MathTriangleBuilder {
         }
     }
 
-    /// Vertices in drawing order.
-    fn vertices(&self) -> Vec<Vector2> {
-        let mut lo = self.start.min(self.current);
-        let mut hi = self.start.max(self.current);
-        // A click or a tiny drag draws a default sized shape around the click
+    /// The dragged box; a click or a tiny drag gives a default sized box around the click.
+    fn drag_box(&self) -> (Vector2, Vector2) {
+        let lo = self.start.min(self.current);
+        let hi = self.start.max(self.current);
         if (hi - lo).x < 30.0 && (hi - lo).y < 30.0 {
-            lo = self.start - Vector2::new(120.0, 90.0);
-            hi = self.start + Vector2::new(120.0, 90.0);
+            (
+                self.start - Vector2::new(120.0, 90.0),
+                self.start + Vector2::new(120.0, 90.0),
+            )
+        } else {
+            (lo, hi)
         }
+    }
+
+    /// Vertices in drawing order (none for a solid in space).
+    fn vertices(&self) -> Vec<Vector2> {
+        let (lo, hi) = self.drag_box();
         let (w, h) = (hi.x - lo.x, hi.y - lo.y);
         let c = (lo + hi) * 0.5;
         let v = Vector2::new;
@@ -157,13 +201,21 @@ impl MathTriangleBuilder {
                     })
                     .collect()
             }
+            _ => Vec::new(),
         }
     }
 
     fn build_math_figure(&self) -> MathFigure {
+        let mut fig = MathFigure::new();
+        if let Some(solid) = self.kind.solid() {
+            // Shift (or a click) keeps the solid's own proportions; a drag stretches it to the box
+            let (lo, hi) = self.drag_box();
+            let clicked = (self.current - self.start).abs().max_element() < 30.0;
+            fig.build_solid(&SolidSpec::new(solid), lo, hi, self.equilateral || clicked);
+            return fig;
+        }
         let v = self.vertices();
         // The special centers are added by the shaper when "show centers" is on
-        let mut fig = MathFigure::new();
         if v.len() == 3 {
             let labels = self
                 .labels
@@ -285,6 +337,31 @@ mod tests {
             let fig = b.build_math_figure();
             assert_eq!((fig.points.len(), fig.lines.len()), (n, n), "{kind:?}");
             assert!(fig.points.values().all(|p| p.label.is_none()), "{kind:?}");
+        }
+    }
+
+    #[test]
+    fn solid_kinds_draw_named_spatial_figures() {
+        use MathShapeKind::*;
+        for kind in [
+            Cube,
+            Cuboid,
+            TriangularPrism,
+            Tetrahedron,
+            TriangularPyramid,
+            SquarePyramid,
+            Cone,
+            Cylinder,
+            Sphere,
+        ] {
+            let mut b =
+                MathTriangleBuilder::start_with_kind(Element::new(Vector2::ZERO, 1.0), kind);
+            b.current = Vector2::new(260.0, 220.0);
+            let fig = b.build_math_figure();
+            assert!(fig.spatial, "{kind:?}");
+            assert!(
+                fig.find_point_by_label("O").is_some() || fig.find_point_by_label("A").is_some()
+            );
         }
     }
 

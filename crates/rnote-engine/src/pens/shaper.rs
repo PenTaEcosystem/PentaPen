@@ -876,7 +876,7 @@ impl PenBehaviour for Shaper {
                             .collect();
                         let shapes_emitted = !shapes.is_empty();
                         let shaper_config = &engine_view.config.pens_config.shaper_config;
-                        let dash = math_line_style(shaper_config.smooth_options.line_style);
+                        let dash = math_line_style_for(shaper_config);
                         let show_points = shaper_config.math_show_points;
 
                         for mut shape in shapes {
@@ -1615,14 +1615,15 @@ fn figure_of(store: &crate::store::StrokeStore, key: StrokeKey) -> Option<&MathF
     }
 }
 
-/// Cycle solid -> dashed -> dotted -> dash-dot for the line or circle nearest to `pos` (within `threshold`),
+/// Cycle solid -> dashed -> dotted -> dash-dot -> bold for the line or circle nearest to `pos` (within `threshold`),
 /// or for all lines of the figure when the click was not on one (e.g. on a point).
 fn toggle_dashed(fig: &mut MathFigure, pos: Vector2, threshold: f64) {
     let flip = |s: LineStyle| match s {
         LineStyle::Solid => LineStyle::Dashed,
         LineStyle::Dashed => LineStyle::Dotted,
         LineStyle::Dotted => LineStyle::DashDot,
-        LineStyle::DashDot => LineStyle::Solid,
+        LineStyle::DashDot => LineStyle::Bold,
+        LineStyle::Bold => LineStyle::Solid,
     };
     let at = |id: PointId| fig.points.get(&id).map(|p| p.pos);
     let line = fig
@@ -1635,6 +1636,31 @@ fn toggle_dashed(fig: &mut MathFigure, pos: Vector2, threshold: f64) {
         .values()
         .filter_map(|c| Some((c.id, ((pos - at(c.center)?).length() - c.radius).abs())))
         .min_by(|a, b| a.1.total_cmp(&b.1));
+    // An arc of an ellipse (base of a cone or cylinder): the hidden or the seen part
+    let ellipse = fig
+        .ellipses
+        .iter()
+        .enumerate()
+        .filter_map(|(i, e)| {
+            let pts = fig.ellipse_samples(e, 96)?;
+            pts.iter()
+                .map(|&(p, hidden)| (i, (p - pos).length(), hidden))
+                .min_by(|a, b| a.1.total_cmp(&b.1))
+        })
+        .min_by(|a, b| a.1.total_cmp(&b.1));
+    if let Some((i, de, hidden)) = ellipse
+        && de <= threshold
+        && line.is_none_or(|(_, dl)| de < dl)
+        && circle.is_none_or(|(_, dc)| de < dc)
+    {
+        let e = &mut fig.ellipses[i];
+        if hidden {
+            e.hidden_style = flip(e.hidden_style);
+        } else {
+            e.style = flip(e.style);
+        }
+        return;
+    }
     match (line, circle) {
         (Some((l, dl)), c) if dl <= threshold && c.is_none_or(|(_, dc)| dl <= dc) => {
             let line = fig.lines.get_mut(&l).unwrap();
@@ -1643,6 +1669,30 @@ fn toggle_dashed(fig: &mut MathFigure, pos: Vector2, threshold: f64) {
         (_, Some((c, dc))) if dc <= threshold => {
             let circle = fig.circles.get_mut(&c).unwrap();
             circle.style = flip(circle.style);
+        }
+        // A solid away from its edges: the next dash for all hidden edges and arcs
+        _ if fig.spatial => {
+            let next = |s: LineStyle| match s {
+                LineStyle::Dashed => LineStyle::Dotted,
+                LineStyle::Dotted => LineStyle::DashDot,
+                _ => LineStyle::Dashed,
+            };
+            let current = fig
+                .lines
+                .values()
+                .map(|l| l.style)
+                .find(|s| s.is_dashed())
+                .or(fig.ellipses.first().map(|e| e.hidden_style))
+                .unwrap_or(LineStyle::Solid);
+            let style = next(current);
+            for l in fig.lines.values_mut() {
+                if l.style.is_dashed() {
+                    l.style = style;
+                }
+            }
+            for e in &mut fig.ellipses {
+                e.hidden_style = style;
+            }
         }
         _ => {
             let style = fig.lines.values().next().map(|l| flip(l.style));
@@ -2154,6 +2204,15 @@ pub(crate) fn math_line_style(style: rnote_compose::style::smooth::LineStyle) ->
     }
 }
 
+/// The style of new geometry lines: bold when chosen, else the shaper's dash.
+pub(crate) fn math_line_style_for(config: &crate::pens::pensconfig::ShaperConfig) -> LineStyle {
+    if config.math_bold_lines {
+        LineStyle::Bold
+    } else {
+        math_line_style(config.smooth_options.line_style)
+    }
+}
+
 /// Style a just-drawn figure and join it to the page: lines/circles take the chosen line style,
 /// points are hidden in "no points" mode, and a point drawn onto an existing point is merged
 /// into it (hidden, unnamed), so a line drawn from A starts at A instead of a second label there.
@@ -2163,6 +2222,31 @@ fn prepare_new_figure(
     dash: LineStyle,
     show_points: bool,
 ) {
+    if fig.spatial {
+        // A solid keeps its seen edges solid; its hidden edges take the chosen dash (dashed when
+        // "solid" or "bold" is chosen; bold makes its seen edges bold). Its names (A, A', S...)
+        // move on to free letters when they are taken.
+        let hidden = if dash.is_dashed() {
+            dash
+        } else {
+            LineStyle::Dashed
+        };
+        for l in fig.lines.values_mut() {
+            if l.style.is_dashed() {
+                l.style = hidden;
+            } else if dash == LineStyle::Bold {
+                l.style = LineStyle::Bold;
+            }
+        }
+        for e in &mut fig.ellipses {
+            e.hidden_style = hidden;
+            if dash == LineStyle::Bold {
+                e.style = LineStyle::Bold;
+            }
+        }
+        rename_spatial(fig, store);
+        return;
+    }
     if dash != LineStyle::Solid {
         fig.lines.values_mut().for_each(|l| l.style = dash);
         fig.circles.values_mut().for_each(|c| c.style = dash);
@@ -2192,6 +2276,48 @@ fn prepare_new_figure(
         ids.sort();
         for (id, label) in ids.iter().zip(free_labels(store, ids.len())) {
             fig.points.get_mut(id).unwrap().label = Some(label);
+        }
+    }
+}
+
+/// Give a new solid's points free names when its own are taken: A, B, A', B' become E, F, E', F'.
+/// "O" and "S" stay unless taken too.
+fn rename_spatial(fig: &mut MathFigure, store: &crate::store::StrokeStore) {
+    let base = |l: &str| l.trim_end_matches('\'').to_string();
+    let mut bases: Vec<String> = Vec::new();
+    let mut ids: Vec<PointId> = fig.points.keys().copied().collect();
+    ids.sort();
+    for id in &ids {
+        if let Some(l) = fig.points[id].label.as_deref()
+            && !bases.contains(&base(l))
+        {
+            bases.push(base(l));
+        }
+    }
+    let taken: Vec<&String> = bases
+        .iter()
+        .filter(|b| {
+            fig.points
+                .values()
+                .filter_map(|p| p.label.as_deref())
+                .any(|l| base(l) == **b && label_in_use(store, l))
+        })
+        .collect();
+    if taken.is_empty() {
+        return;
+    }
+    let mut free = free_labels(store, bases.len() + 1)
+        .into_iter()
+        .filter(|l| !bases.contains(l));
+    let map: std::collections::HashMap<String, String> = taken
+        .into_iter()
+        .filter_map(|b| Some((b.clone(), free.next()?)))
+        .collect();
+    for p in fig.points.values_mut() {
+        if let Some(l) = p.label.as_mut()
+            && let Some(new) = map.get(&base(l))
+        {
+            *l = format!("{new}{}", &l[base(l).len()..]);
         }
     }
 }

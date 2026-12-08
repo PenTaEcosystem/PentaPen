@@ -56,6 +56,17 @@ pub enum Derivation {
     CircleCircle { c1: CircleId, c2: CircleId },
     /// Touching point of a tangent from P to a circle (the one nearest to where the point was)
     Tangent { p: PointId, circle: CircleId },
+    /// o + u·(a − o) + v·(b − o) + w·(c − o): a vertex of a solid drawn in parallel projection,
+    /// which keeps the solid a solid when one of the points it is built on moves
+    Frame {
+        o: PointId,
+        a: PointId,
+        b: PointId,
+        c: PointId,
+        u: f64,
+        v: f64,
+        w: f64,
+    },
 }
 
 /// A dependent point and its rule.
@@ -82,6 +93,7 @@ impl Derivation {
             Self::LineLine { a, b, c, d } => vec![a, b, c, d],
             Self::CircleCircle { .. } => vec![],
             Self::Tangent { p, .. } => vec![p],
+            Self::Frame { o, a, b, c, .. } => vec![o, a, b, c],
         }
     }
 
@@ -145,6 +157,23 @@ impl Derivation {
             Self::Tangent { p, circle } => Self::Tangent {
                 p: pt(p)?,
                 circle: circ(circle)?,
+            },
+            Self::Frame {
+                o,
+                a,
+                b,
+                c,
+                u,
+                v,
+                w,
+            } => Self::Frame {
+                o: pt(o)?,
+                a: pt(a)?,
+                b: pt(b)?,
+                c: pt(c)?,
+                u,
+                v,
+                w,
             },
         })
     }
@@ -250,6 +279,18 @@ impl MathFigure {
                 Derivation::Tangent { p, circle } => self
                     .circle_now(circle)
                     .and_then(|(c, r)| nearest(tangents_from_point_to_circle(pos(p), c, r))),
+                Derivation::Frame {
+                    o,
+                    a,
+                    b,
+                    c,
+                    u,
+                    v,
+                    w,
+                } => {
+                    let po = pos(o);
+                    Some(po + (pos(a) - po) * u + (pos(b) - po) * v + (pos(c) - po) * w)
+                }
             };
             // No solution right now (parallel lines, circles apart): the point waits where it was
             if let Some(new) = new.filter(|v| v.is_finite())

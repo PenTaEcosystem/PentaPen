@@ -13,6 +13,8 @@ pub mod figure;
 mod merge;
 /// Specialized mathematical rendering using Piet
 pub mod render;
+/// Solids in space drawn in parallel projection, hidden edges dashed
+pub mod solid;
 /// 2D non-linear geometric constraint solver
 pub mod solver;
 /// Triangles, their 4 classical centers and geometric elements
@@ -26,6 +28,7 @@ pub use derive::{Derivation, Derived};
 pub use entity::*;
 pub use figure::MathFigure;
 pub use render::draw_math_figure;
+pub use solid::{ApexFoot, SolidKind, SolidSpec};
 pub use solver::{Constraint, ConstraintSolver};
 pub use triangle::{Triangle, TriangleCenterType};
 

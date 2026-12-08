@@ -37,8 +37,8 @@ jobs:
         id: set_installer_name
         shell: bash
         run: |
-          echo "name=rnote-win-installer-$(echo ${GITHUB_REF_NAME#v} \
-            | sed -e 's/[^A-Za-z0-9._-]/_/g')-x86_64" >> $GITHUB_OUTPUT
+          echo "name=PentaPen-$(echo ${GITHUB_REF_NAME#v} \
+            | sed -e 's/[^A-Za-z0-9._-]/_/g')-windows-x64-setup" >> $GITHUB_OUTPUT
 
       - name: Setup MSYS2
         uses: msys2/setup-msys2@66cd2cce69caa17b53920067426061ca1de3a884

@@ -1,4 +1,4 @@
-project('rnote', ['rust', 'cpp'], version: '0.20.2', meson_version: '>= 1.0')
+project('rnote', ['rust', 'cpp'], version: '0.21.0', meson_version: '>= 1.0')
 # add a patch suffix for alpha or beta versions in format '-<alpha|beta>.<x>'.
 patch = ''
 
@@ -21,7 +21,9 @@ win_build_environment_path = get_option('win-build-environment-path')
 win_installer_name = get_option('win-installer-name')
 
 app_name = 'rnote'
-app_name_capitalized = 'Rnote'
+# The name people see: window title, About, installer, shortcuts, desktop entry.
+# app_name, the app id and file names stay 'rnote' so settings and installs carry over.
+app_name_capitalized = 'PentaPen'
 cli_name = 'rnote-cli'
 base_id = 'com.github.flxzt.' + app_name
 app_website = 'https://rnote.flxzt.net'

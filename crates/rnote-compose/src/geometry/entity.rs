@@ -30,6 +30,15 @@ pub enum LineStyle {
     Dotted,
     /// Dash-dot line (axes of symmetry, hidden edges)
     DashDot,
+    /// Thick solid line (nét đậm)
+    Bold,
+}
+
+impl LineStyle {
+    /// Dashed, dotted or dash-dot: the styles of hidden and auxiliary lines.
+    pub fn is_dashed(self) -> bool {
+        matches!(self, Self::Dashed | Self::Dotted | Self::DashDot)
+    }
 }
 
 /// Type of line representation.
@@ -178,4 +187,47 @@ pub struct RightAngleMark {
     pub arm2: PointId,
     /// Size of the right-angle square glyph
     pub size: f64,
+}
+
+/// An ellipse given by its center and the ends of two conjugate semi-diameters:
+/// p(t) = center + cos t·(end_a − center) + sin t·(end_b − center).
+/// The parallel projection of a circle, e.g. the base of a cone or a cylinder.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct GeomEllipse {
+    /// Center point ID
+    pub center: PointId,
+    /// End of the first semi-diameter
+    pub end_a: PointId,
+    /// End of the second semi-diameter
+    pub end_b: PointId,
+    /// Parameter range `[from, to]` (radians, from < to) of the arc hidden behind a solid:
+    /// drawn dashed while the rest keeps `style`
+    pub hidden: Option<[f64; 2]>,
+    /// Visual style of the visible part
+    pub style: LineStyle,
+    /// Visual style of the hidden arc
+    #[serde(default = "hidden_line_style")]
+    pub hidden_style: LineStyle,
+    /// Whether this ellipse is visible
+    pub visible: bool,
+}
+
+fn hidden_line_style() -> LineStyle {
+    LineStyle::Dashed
+}
+
+impl GeomEllipse {
+    /// The point at parameter `t`, given the center and the two semi-diameter ends.
+    pub fn at(center: Vector2, end_a: Vector2, end_b: Vector2, t: f64) -> Vector2 {
+        center + (end_a - center) * t.cos() + (end_b - center) * t.sin()
+    }
+
+    /// Whether parameter `t` lies on the hidden arc.
+    pub fn is_hidden(&self, t: f64) -> bool {
+        let Some([from, to]) = self.hidden else {
+            return false;
+        };
+        let tau = std::f64::consts::TAU;
+        (t - from).rem_euclid(tau) < (to - from).rem_euclid(tau).max(1e-12) || (to - from) >= tau
+    }
 }

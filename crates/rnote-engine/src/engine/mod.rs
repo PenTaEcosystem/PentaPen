@@ -1024,14 +1024,8 @@ impl Engine {
         label: Option<String>,
         radius: f64,
     ) -> WidgetFlags {
-        let style = crate::pens::shaper::math_line_style(
-            self.config
-                .read()
-                .pens_config
-                .shaper_config
-                .smooth_options
-                .line_style,
-        );
+        let style =
+            crate::pens::shaper::math_line_style_for(&self.config.read().pens_config.shaper_config);
         let label = label.filter(|l| !l.trim().is_empty());
         if let Some((key, pid)) = on
             && let Some(crate::strokes::Stroke::ShapeStroke(ss)) = self.store.get_stroke_mut(key)
@@ -1422,6 +1416,14 @@ impl Engine {
         (keys.len(), widget_flags)
     }
 
+    /// The center of a spot in the visible part of the page where a drawing of `size` covers
+    /// nothing already there, as close to `near` as possible. `near` when no such spot exists.
+    pub fn free_spot_in_view(&self, size: Vector2, near: Vector2) -> Vector2 {
+        let view = self.camera.viewport();
+        let keys = self.store.stroke_keys_as_rendered_intersecting_bounds(view);
+        free_spot(view, &self.store.strokes_bounds(&keys), size, near)
+    }
+
     /// The figure that has points with all these names (case-insensitive), if one does.
     pub fn figure_with_points(&self, names: &[String]) -> Option<StrokeKey> {
         self.math_figures()
@@ -1586,7 +1588,8 @@ impl Engine {
         Some(fig)
     }
 
-    /// Detailed geometric description and reference origin of the selected shape for the AI prompt.
+    /// Detailed geometric description and reference origin of the selected shape for the AI
+    /// prompt. Point coordinates are relative to that origin.
     pub fn selected_shape_ai_context(&self, key: StrokeKey) -> Option<(Vector2, String)> {
         let fig = self.stroke_as_math_figure(key)?;
         let origin = if let Some(circ) = fig.circles.values().next()
@@ -1603,10 +1606,11 @@ impl Engine {
         let mut pts_desc = Vec::new();
         let mut sorted_pts: Vec<_> = fig.points.values().collect();
         sorted_pts.sort_by_key(|p| p.id);
-        // Canvas coordinates, the same ones the reply's points are placed at
+        // Relative to `origin`, the anchor the reply's coordinates are measured from
         for p in sorted_pts {
             let name = p.label.as_deref().unwrap_or("(giao điểm)");
-            pts_desc.push(format!("{name}({:.0},{:.0})", p.pos.x, p.pos.y));
+            let d = p.pos - origin;
+            pts_desc.push(format!("{name}({:.0},{:.0})", d.x, d.y));
         }
 
         let mut lines_desc = Vec::new();
@@ -1628,6 +1632,7 @@ impl Engine {
                 rnote_compose::geometry::LineStyle::Dashed => "dashed",
                 rnote_compose::geometry::LineStyle::Dotted => "dotted",
                 rnote_compose::geometry::LineStyle::DashDot => "dashdot",
+                rnote_compose::geometry::LineStyle::Bold => "bold",
             };
             lines_desc.push(format!("{n1}-{n2}({st})"));
         }
@@ -1643,7 +1648,7 @@ impl Engine {
         }
 
         let desc = format!(
-            "Điểm (tọa độ trên bảng): [{}]; Đoạn thẳng: [{}]; Đường tròn: [{}]",
+            "Điểm (toạ độ so với anchor): [{}]; Đoạn thẳng: [{}]; Đường tròn: [{}]",
             pts_desc.join(", "),
             lines_desc.join(", "),
             circ_desc.join(", ")
@@ -1712,5 +1717,84 @@ impl Engine {
         widget_flags.store_modified = true;
         widget_flags.redraw = true;
         widget_flags
+    }
+}
+
+/// The center of the spot inside `view` nearest to `near` where a box of `size` (with a margin
+/// around it) overlaps none of `taken`. `near` when the box does not fit anywhere.
+pub fn free_spot(view: Aabb, taken: &[Aabb], size: Vector2, near: Vector2) -> Vector2 {
+    const MARGIN: f64 = 24.0;
+    let half = size * 0.5 + Vector2::new(MARGIN, MARGIN);
+    let (lo, hi) = (view.mins + half, view.maxs - half);
+    if lo.x > hi.x || lo.y > hi.y {
+        return near;
+    }
+    let fits = |c: Vector2| {
+        let b = Aabb::new(c - half, c + half);
+        !taken.iter().any(|t| t.intersects(&b))
+    };
+    let start = Vector2::new(near.x.clamp(lo.x, hi.x), near.y.clamp(lo.y, hi.y));
+    if fits(start) {
+        return start;
+    }
+    // A grid over the free range, about 30 steps along the longer side
+    let step = ((hi - lo).max_element() / 30.0).max(8.0);
+    let (nx, ny) = (
+        ((hi.x - lo.x) / step) as usize + 1,
+        ((hi.y - lo.y) / step) as usize + 1,
+    );
+    (0..=nx)
+        .flat_map(|i| (0..=ny).map(move |j| (i, j)))
+        .map(|(i, j)| {
+            Vector2::new(
+                (lo.x + i as f64 * step).min(hi.x),
+                (lo.y + j as f64 * step).min(hi.y),
+            )
+        })
+        .filter(|&c| fits(c))
+        .min_by(|a, b| (*a - near).length().total_cmp(&(*b - near).length()))
+        .unwrap_or(near)
+}
+
+#[cfg(test)]
+mod free_spot_tests {
+    use super::*;
+
+    fn aabb(x0: f64, y0: f64, x1: f64, y1: f64) -> Aabb {
+        Aabb::new(Vector2::new(x0, y0), Vector2::new(x1, y1))
+    }
+
+    #[test]
+    fn an_empty_view_keeps_the_spot() {
+        let view = aabb(0.0, 0.0, 1000.0, 800.0);
+        let c = free_spot(
+            view,
+            &[],
+            Vector2::new(200.0, 200.0),
+            Vector2::new(500.0, 400.0),
+        );
+        assert_eq!(c, Vector2::new(500.0, 400.0));
+    }
+
+    #[test]
+    fn a_drawing_goes_beside_what_is_there_and_stays_in_view() {
+        let view = aabb(0.0, 0.0, 1000.0, 800.0);
+        let taken = [aabb(300.0, 200.0, 700.0, 600.0)];
+        let size = Vector2::new(200.0, 200.0);
+        let c = free_spot(view, &taken, size, Vector2::new(500.0, 400.0));
+        let b = aabb(c.x - 100.0, c.y - 100.0, c.x + 100.0, c.y + 100.0);
+        assert!(!b.intersects(&taken[0]), "{c:?}");
+        assert!(view.contains(&b), "{c:?}");
+    }
+
+    #[test]
+    fn too_big_or_no_room_falls_back_to_the_spot() {
+        let view = aabb(0.0, 0.0, 400.0, 300.0);
+        let near = Vector2::new(200.0, 150.0);
+        assert_eq!(free_spot(view, &[], Vector2::new(900.0, 900.0), near), near);
+        assert_eq!(
+            free_spot(view, &[view], Vector2::new(50.0, 50.0), near),
+            near
+        );
     }
 }

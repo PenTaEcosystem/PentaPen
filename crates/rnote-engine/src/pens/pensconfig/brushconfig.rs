@@ -110,11 +110,29 @@ pub struct BrushConfig {
     pub solid_options: SolidOptions,
     #[serde(rename = "textured_options")]
     pub textured_options: TexturedOptions,
+    /// "Đậm": new strokes are drawn [Self::BOLD_FACTOR] times as wide, the width setting stays
+    #[serde(rename = "bold")]
+    pub bold: bool,
+    /// "Nét thanh nét đậm": strokes going up come out thin, strokes pulled down thick (the
+    /// brush sets each point's pressure from the direction the pen moves)
+    #[serde(rename = "thanh_dam")]
+    pub thanh_dam: bool,
 }
 
 impl BrushConfig {
     pub const STROKE_WIDTH_MIN: f64 = 0.1;
     pub const STROKE_WIDTH_MAX: f64 = 500.0;
+    /// How much wider "Đậm" makes the strokes
+    pub const BOLD_FACTOR: f64 = 2.0;
+
+    /// The width strokes are drawn with: the set width, wider when bold.
+    fn drawn_width(&self, width: f64) -> f64 {
+        if self.bold {
+            (width * Self::BOLD_FACTOR).min(Self::STROKE_WIDTH_MAX)
+        } else {
+            width
+        }
+    }
 
     pub(crate) fn layer_for_current_options(&self) -> StrokeLayer {
         match &self.style {
@@ -132,20 +150,54 @@ impl BrushConfig {
     pub(crate) fn style_for_current_options(&self) -> Style {
         match &self.style {
             BrushStyle::Marker => {
-                let MarkerOptions(options) = self.marker_options.clone();
-
+                let MarkerOptions(mut options) = self.marker_options.clone();
+                options.stroke_width = self.drawn_width(options.stroke_width);
+                if self.thanh_dam {
+                    options.pressure_curve = PressureCurve::Linear;
+                }
                 Style::Smooth(options)
             }
             BrushStyle::Solid => {
-                let SolidOptions(options) = self.solid_options.clone();
-
+                let SolidOptions(mut options) = self.solid_options.clone();
+                options.stroke_width = self.drawn_width(options.stroke_width);
+                if self.thanh_dam {
+                    options.pressure_curve = PressureCurve::Linear;
+                }
                 Style::Smooth(options)
             }
             BrushStyle::Textured => {
-                let options = self.textured_options.clone();
-
+                let mut options = self.textured_options.clone();
+                options.stroke_width = self.drawn_width(options.stroke_width);
+                if self.thanh_dam {
+                    options.pressure_curve = PressureCurve::Linear;
+                }
                 Style::Textured(options)
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bold_doubles_the_drawn_width_only() {
+        let mut config = BrushConfig::default();
+        config.solid_options.stroke_width = 3.0;
+        let width = |c: &BrushConfig| match c.style_for_current_options() {
+            Style::Smooth(o) => o.stroke_width,
+            Style::Textured(o) => o.stroke_width,
+            _ => unreachable!(),
+        };
+        config.style = BrushStyle::Solid;
+        assert_eq!(width(&config), 3.0);
+        config.bold = true;
+        assert_eq!(width(&config), 6.0);
+        // The setting is kept, so turning bold off goes back to it
+        assert_eq!(config.solid_options.stroke_width, 3.0);
+        config.style = BrushStyle::Textured;
+        config.textured_options.stroke_width = 400.0;
+        assert_eq!(width(&config), BrushConfig::STROKE_WIDTH_MAX);
     }
 }

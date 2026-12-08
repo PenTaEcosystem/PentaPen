@@ -113,6 +113,10 @@ pub struct BrushConfig {
     /// "Đậm": new strokes are drawn [Self::BOLD_FACTOR] times as wide, the width setting stays
     #[serde(rename = "bold")]
     pub bold: bool,
+    /// "Nét thanh nét đậm": strokes going up come out thin, strokes pulled down thick (the
+    /// brush sets each point's pressure from the direction the pen moves)
+    #[serde(rename = "thanh_dam")]
+    pub thanh_dam: bool,
 }
 
 impl BrushConfig {
@@ -148,16 +152,25 @@ impl BrushConfig {
             BrushStyle::Marker => {
                 let MarkerOptions(mut options) = self.marker_options.clone();
                 options.stroke_width = self.drawn_width(options.stroke_width);
+                if self.thanh_dam {
+                    options.pressure_curve = PressureCurve::Linear;
+                }
                 Style::Smooth(options)
             }
             BrushStyle::Solid => {
                 let SolidOptions(mut options) = self.solid_options.clone();
                 options.stroke_width = self.drawn_width(options.stroke_width);
+                if self.thanh_dam {
+                    options.pressure_curve = PressureCurve::Linear;
+                }
                 Style::Smooth(options)
             }
             BrushStyle::Textured => {
                 let mut options = self.textured_options.clone();
                 options.stroke_width = self.drawn_width(options.stroke_width);
+                if self.thanh_dam {
+                    options.pressure_curve = PressureCurve::Linear;
+                }
                 Style::Textured(options)
             }
         }

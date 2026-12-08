@@ -8,6 +8,7 @@ use crate::strokes::BrushStroke;
 use crate::strokes::Stroke;
 use crate::{DrawableOnDoc, WidgetFlags};
 use p2d::bounding_volume::{Aabb, BoundingVolume};
+use p2d::math::Vector2;
 use piet::RenderContext;
 use rnote_compose::Constraints;
 use rnote_compose::Style;
@@ -20,6 +21,44 @@ use rnote_compose::penevent::{PenEvent, PenProgress};
 use rnote_compose::penpath::{Element, Segment};
 use std::time::Instant;
 
+/// "Nét thanh nét đậm", like a school fountain pen: moving up draws thin, pulling down draws
+/// thick, sideways in between. Sets the pressure of each point from the direction the pen moves,
+/// easing into it so the line swells and thins smoothly.
+#[derive(Debug, Clone, Copy)]
+struct Nib {
+    last: Vector2,
+    pressure: f64,
+}
+
+impl Nib {
+    /// The pressure (share of the set width) of a stroke going straight up
+    const THIN: f64 = 0.18;
+    /// The first point, before the direction is known
+    const START: f64 = 0.45;
+
+    fn start(element: &mut Element) -> Self {
+        element.pressure = Self::START;
+        Self {
+            last: element.pos,
+            pressure: Self::START,
+        }
+    }
+
+    fn shape(&mut self, element: &mut Element) {
+        let d = element.pos - self.last;
+        let len = d.length();
+        if len > 0.5 {
+            // -1 going straight up the page, 1 straight down
+            let down = d.y / len;
+            let target = Self::THIN + (1.0 - Self::THIN) * ((down + 1.0) * 0.5).powf(1.5);
+            let ease = (len / 6.0).min(1.0) * 0.5;
+            self.pressure += (target - self.pressure) * ease;
+            self.last = element.pos;
+        }
+        element.pressure = self.pressure;
+    }
+}
+
 #[derive(Debug)]
 enum BrushState {
     Idle,
@@ -27,6 +66,8 @@ enum BrushState {
         path_builder: Box<dyn Buildable<Emit = Segment>>,
         current_stroke_key: StrokeKey,
         preview_style: Style,
+        /// Set when writing with "nét thanh nét đậm"
+        nib: Option<Nib>,
     },
 }
 
@@ -69,7 +110,7 @@ impl PenBehaviour for Brush {
         let mut widget_flags = WidgetFlags::default();
 
         let event_result = match (&mut self.state, event) {
-            (BrushState::Idle, PenEvent::Down { element, .. }) => {
+            (BrushState::Idle, PenEvent::Down { mut element, .. }) => {
                 if !element.filter_by_bounds(
                     engine_view
                         .document
@@ -91,6 +132,12 @@ impl PenBehaviour for Brush {
                         .brush_config
                         .new_style_seeds();
 
+                    let nib = engine_view
+                        .config
+                        .pens_config
+                        .brush_config
+                        .thanh_dam
+                        .then(|| Nib::start(&mut element));
                     let preview_style = Self::get_preview_style(&engine_view.as_im());
                     let brushstroke =
                         Stroke::BrushStroke(BrushStroke::new(element, preview_style.clone()));
@@ -120,6 +167,7 @@ impl PenBehaviour for Brush {
                         ),
                         current_stroke_key,
                         preview_style,
+                        nib,
                     };
 
                     EventResult {
@@ -185,10 +233,17 @@ impl PenBehaviour for Brush {
                 BrushState::Drawing {
                     path_builder,
                     current_stroke_key,
+                    nib,
                     ..
                 },
-                pen_event,
+                mut pen_event,
             ) => {
+                if let Some(nib) = nib.as_mut()
+                    && let PenEvent::Down { element, .. } | PenEvent::Up { element, .. } =
+                        &mut pen_event
+                {
+                    nib.shape(element);
+                }
                 let builder_result =
                     path_builder.handle_event(pen_event, now, Constraints::default());
                 let handled = builder_result.handled;
@@ -395,5 +450,45 @@ fn new_builder(
         PenPathBuilderType::Simple => Box::new(PenPathSimpleBuilder::start(element, now)),
         PenPathBuilderType::Curved => Box::new(PenPathCurvedBuilder::start(element, now)),
         PenPathBuilderType::Modeled => Box::new(PenPathModeledBuilder::start(element, now)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The pressure after moving the pen by `step` a number of times from the start.
+    fn pressure_after(step: Vector2, n: usize) -> f64 {
+        let mut e = Element::new(Vector2::new(100.0, 100.0), 1.0);
+        let mut nib = Nib::start(&mut e);
+        for _ in 0..n {
+            e = Element::new(e.pos + step, 1.0);
+            nib.shape(&mut e);
+        }
+        e.pressure
+    }
+
+    #[test]
+    fn thin_going_up_thick_pulling_down() {
+        let up = pressure_after(Vector2::new(0.0, -4.0), 40);
+        let side = pressure_after(Vector2::new(4.0, 0.0), 40);
+        let down = pressure_after(Vector2::new(0.0, 4.0), 40);
+        assert!((up - Nib::THIN).abs() < 0.02, "{up}");
+        assert!((down - 1.0).abs() < 0.02, "{down}");
+        assert!(up < side && side < down, "{up} {side} {down}");
+        // The width eases from one to the other instead of jumping
+        let mut e = Element::new(Vector2::ZERO, 1.0);
+        let mut nib = Nib::start(&mut e);
+        e = Element::new(Vector2::new(0.0, 4.0), 1.0);
+        nib.shape(&mut e);
+        assert!(
+            e.pressure > Nib::START && e.pressure < 0.9,
+            "{}",
+            e.pressure
+        );
+        // Holding still keeps the width
+        let before = e.pressure;
+        nib.shape(&mut e);
+        assert_eq!(e.pressure, before);
     }
 }

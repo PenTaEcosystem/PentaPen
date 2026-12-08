@@ -282,6 +282,7 @@ rnote_ui_gresources_icons_files = files(
     'icons/scalable/actions/quickbar-solids-symbolic.svg',
     'icons/scalable/actions/linestyle-solid-symbolic.svg',
     'icons/scalable/actions/linestyle-bold-symbolic.svg',
+    'icons/scalable/actions/pen-thanh-dam-symbolic.svg',
     'icons/scalable/actions/linestyle-dashed-symbolic.svg',
     'icons/scalable/actions/linestyle-dotted-symbolic.svg',
     'icons/scalable/actions/linestyle-dashdot-symbolic.svg',

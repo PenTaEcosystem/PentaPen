@@ -29,6 +29,8 @@ mod imp {
         #[template_child]
         pub(crate) brush_bold_toggle: TemplateChild<ToggleButton>,
         #[template_child]
+        pub(crate) brush_thanh_dam_toggle: TemplateChild<ToggleButton>,
+        #[template_child]
         pub(crate) brushconfig_popover: TemplateChild<Popover>,
         #[template_child]
         pub(crate) brushconfig_popover_close_button: TemplateChild<Button>,
@@ -313,6 +315,20 @@ impl RnBrushPage {
             }
         ));
 
+        // Nét thanh nét đậm: thin going up, thick pulling down
+        imp.brush_thanh_dam_toggle.connect_toggled(clone!(
+            #[weak]
+            appwindow,
+            move |toggle| {
+                appwindow
+                    .engine_config()
+                    .write()
+                    .pens_config
+                    .brush_config
+                    .thanh_dam = toggle.is_active();
+            }
+        ));
+
         // Style
         imp.brushstyle_marker_toggle.connect_toggled(clone!(
             #[weak(rename_to=brushpage)]
@@ -468,6 +484,8 @@ impl RnBrushPage {
         self.set_brush_style(brush_config.style);
         self.set_buildertype(brush_config.builder_type);
         imp.brush_bold_toggle.set_active(brush_config.bold);
+        imp.brush_thanh_dam_toggle
+            .set_active(brush_config.thanh_dam);
 
         match brush_config.style {
             BrushStyle::Marker => {

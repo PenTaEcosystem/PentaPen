@@ -1635,6 +1635,31 @@ fn toggle_dashed(fig: &mut MathFigure, pos: Vector2, threshold: f64) {
         .values()
         .filter_map(|c| Some((c.id, ((pos - at(c.center)?).length() - c.radius).abs())))
         .min_by(|a, b| a.1.total_cmp(&b.1));
+    // An arc of an ellipse (base of a cone or cylinder): the hidden or the seen part
+    let ellipse = fig
+        .ellipses
+        .iter()
+        .enumerate()
+        .filter_map(|(i, e)| {
+            let pts = fig.ellipse_samples(e, 96)?;
+            pts.iter()
+                .map(|&(p, hidden)| (i, (p - pos).length(), hidden))
+                .min_by(|a, b| a.1.total_cmp(&b.1))
+        })
+        .min_by(|a, b| a.1.total_cmp(&b.1));
+    if let Some((i, de, hidden)) = ellipse
+        && de <= threshold
+        && line.is_none_or(|(_, dl)| de < dl)
+        && circle.is_none_or(|(_, dc)| de < dc)
+    {
+        let e = &mut fig.ellipses[i];
+        if hidden {
+            e.hidden_style = flip(e.hidden_style);
+        } else {
+            e.style = flip(e.style);
+        }
+        return;
+    }
     match (line, circle) {
         (Some((l, dl)), c) if dl <= threshold && c.is_none_or(|(_, dc)| dl <= dc) => {
             let line = fig.lines.get_mut(&l).unwrap();
@@ -1643,6 +1668,30 @@ fn toggle_dashed(fig: &mut MathFigure, pos: Vector2, threshold: f64) {
         (_, Some((c, dc))) if dc <= threshold => {
             let circle = fig.circles.get_mut(&c).unwrap();
             circle.style = flip(circle.style);
+        }
+        // A solid away from its edges: the next dash for all hidden edges and arcs
+        _ if fig.spatial => {
+            let next = |s: LineStyle| match s {
+                LineStyle::Dashed => LineStyle::Dotted,
+                LineStyle::Dotted => LineStyle::DashDot,
+                _ => LineStyle::Dashed,
+            };
+            let current = fig
+                .lines
+                .values()
+                .map(|l| l.style)
+                .find(|&s| s != LineStyle::Solid)
+                .or(fig.ellipses.first().map(|e| e.hidden_style))
+                .unwrap_or(LineStyle::Solid);
+            let style = next(current);
+            for l in fig.lines.values_mut() {
+                if l.style != LineStyle::Solid {
+                    l.style = style;
+                }
+            }
+            for e in &mut fig.ellipses {
+                e.hidden_style = style;
+            }
         }
         _ => {
             let style = fig.lines.values().next().map(|l| flip(l.style));
@@ -2163,6 +2212,25 @@ fn prepare_new_figure(
     dash: LineStyle,
     show_points: bool,
 ) {
+    if fig.spatial {
+        // A solid keeps its seen edges solid; its hidden edges take the chosen dash (dashed when
+        // "solid" is chosen). Its names (A, A', S...) move on to free letters when they are taken.
+        let hidden = if dash == LineStyle::Solid {
+            LineStyle::Dashed
+        } else {
+            dash
+        };
+        for l in fig.lines.values_mut() {
+            if l.style != LineStyle::Solid {
+                l.style = hidden;
+            }
+        }
+        for e in &mut fig.ellipses {
+            e.hidden_style = hidden;
+        }
+        rename_spatial(fig, store);
+        return;
+    }
     if dash != LineStyle::Solid {
         fig.lines.values_mut().for_each(|l| l.style = dash);
         fig.circles.values_mut().for_each(|c| c.style = dash);
@@ -2192,6 +2260,48 @@ fn prepare_new_figure(
         ids.sort();
         for (id, label) in ids.iter().zip(free_labels(store, ids.len())) {
             fig.points.get_mut(id).unwrap().label = Some(label);
+        }
+    }
+}
+
+/// Give a new solid's points free names when its own are taken: A, B, A', B' become E, F, E', F'.
+/// "O" and "S" stay unless taken too.
+fn rename_spatial(fig: &mut MathFigure, store: &crate::store::StrokeStore) {
+    let base = |l: &str| l.trim_end_matches('\'').to_string();
+    let mut bases: Vec<String> = Vec::new();
+    let mut ids: Vec<PointId> = fig.points.keys().copied().collect();
+    ids.sort();
+    for id in &ids {
+        if let Some(l) = fig.points[id].label.as_deref()
+            && !bases.contains(&base(l))
+        {
+            bases.push(base(l));
+        }
+    }
+    let taken: Vec<&String> = bases
+        .iter()
+        .filter(|b| {
+            fig.points
+                .values()
+                .filter_map(|p| p.label.as_deref())
+                .any(|l| base(l) == **b && label_in_use(store, l))
+        })
+        .collect();
+    if taken.is_empty() {
+        return;
+    }
+    let mut free = free_labels(store, bases.len() + 1)
+        .into_iter()
+        .filter(|l| !bases.contains(l));
+    let map: std::collections::HashMap<String, String> = taken
+        .into_iter()
+        .filter_map(|b| Some((b.clone(), free.next()?)))
+        .collect();
+    for p in fig.points.values_mut() {
+        if let Some(l) = p.label.as_mut()
+            && let Some(new) = map.get(&base(l))
+        {
+            *l = format!("{new}{}", &l[base(l).len()..]);
         }
     }
 }

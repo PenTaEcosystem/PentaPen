@@ -106,6 +106,19 @@ impl MathFigure {
             }
         }
 
+        for e in &other.ellipses {
+            if let (Some(&center), Some(&end_a), Some(&end_b)) =
+                (map.get(&e.center), map.get(&e.end_a), map.get(&e.end_b))
+            {
+                let mut e = e.clone();
+                (e.center, e.end_a, e.end_b) = (center, end_a, end_b);
+                if !self.ellipses.contains(&e) {
+                    self.ellipses.push(e);
+                }
+            }
+        }
+        self.spatial |= other.spatial;
+
         for ra in &other.right_angles {
             if let (Some(&vertex), Some(&arm1), Some(&arm2)) =
                 (map.get(&ra.vertex), map.get(&ra.arm1), map.get(&ra.arm2))

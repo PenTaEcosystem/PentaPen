@@ -1,0 +1,62 @@
+---
+
+name: Build Linux App
+
+"on":
+  release:
+    types: [published]
+  workflow_dispatch:
+  # Check the package whenever its recipe changes
+  pull_request:
+    paths:
+      - ".github/workflows/build_linux.yml"
+      - "build-aux/com.github.flxzt.rnote.yaml"
+
+jobs:
+  flatpak:
+    runs-on: ubuntu-24.04
+    container:
+      image: ghcr.io/flathub-infra/flatpak-github-actions:gnome-48
+      options: --privileged
+    outputs:
+      bundle: ${{ steps.names.outputs.bundle }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Set names
+        id: names
+        run: |
+          version=$(sed -n "s/^project('rnote'.*version: '\([^']*\)'.*/\1/p" meson.build)
+          echo "bundle=PentaPen-$version-linux-x86_64.flatpak" >> "$GITHUB_OUTPUT"
+
+      - name: Build flatpak
+        uses: flatpak/flatpak-github-actions/flatpak-builder@401fe28a8384095fc1531b9d320b292f0ee45adb
+        with:
+          manifest-path: build-aux/com.github.flxzt.rnote.yaml
+          cache-key: flatpak-release-${{ github.sha }}
+          arch: x86_64
+          build-bundle: true
+          bundle: ${{ steps.names.outputs.bundle }}
+          upload-artifact: true
+
+  release:
+    if: ${{ github.event_name == 'release' }}
+    needs: flatpak
+    runs-on: ubuntu-24.04
+    permissions:
+      # needed for uploading release artifact
+      contents: write
+    steps:
+      - name: Download bundle
+        uses: actions/download-artifact@v7
+        with:
+          pattern: "*x86_64*"
+          merge-multiple: true
+
+      - name: Upload bundle (release asset)
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release upload "${{ github.ref_name }}" "${{ needs.flatpak.outputs.bundle }}" \
+            --repo "${{ github.repository }}" --clobber

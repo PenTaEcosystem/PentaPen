@@ -82,6 +82,31 @@ pub fn draw_math_figure(
         }
     }
 
+    // 2b. Draw Ellipses: the visible arc in the ellipse's style, the hidden arc dashed
+    for e in figure.ellipses.iter().filter(|e| e.visible) {
+        let Some(pts) = figure.ellipse_samples(e, 96) else {
+            continue;
+        };
+        let mut k = 0;
+        while k + 1 < pts.len() {
+            let hidden = pts[k].1 && pts[k + 1].1;
+            let mut path = kurbo::BezPath::new();
+            path.move_to(kurbo::Point::new(pts[k].0.x, pts[k].0.y));
+            while k + 1 < pts.len() && (pts[k].1 && pts[k + 1].1) == hidden {
+                k += 1;
+                path.line_to(kurbo::Point::new(pts[k].0.x, pts[k].0.y));
+            }
+            let style = if hidden { e.hidden_style } else { e.style };
+            let style = match style {
+                LineStyle::Solid => &solid_style,
+                LineStyle::Dashed => &dashed_style,
+                LineStyle::Dotted => &dotted_style,
+                LineStyle::DashDot => &dashdot_style,
+            };
+            cx.stroke_styled(path, &stroke_brush, stroke_width, style);
+        }
+    }
+
     // 3. Draw Right Angle Marks
     for ra in &figure.right_angles {
         if let (Some(v), Some(a1), Some(a2)) = (

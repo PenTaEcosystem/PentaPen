@@ -4,8 +4,8 @@ use super::construction::{
 };
 use super::derive::{Derivation, Derived};
 use super::entity::{
-    CircleId, ConstraintId, GeomCircle, GeomLine, GeomPoint, LineId, LineStyle, LineType, PointId,
-    RightAngleMark,
+    CircleId, ConstraintId, GeomCircle, GeomEllipse, GeomLine, GeomPoint, LineId, LineStyle,
+    LineType, PointId, RightAngleMark,
 };
 use super::solver::{Constraint, ConstraintSolver};
 use super::triangle::{Triangle, TriangleCenterType};
@@ -13,7 +13,7 @@ use crate::Transformable;
 use crate::ext::DPose2Ext;
 use crate::shapes::Shapeable;
 use kurbo::Shape;
-use p2d::bounding_volume::Aabb;
+use p2d::bounding_volume::{Aabb, BoundingVolume};
 use p2d::glamx::prelude::DPose2;
 use p2d::math::Vector2;
 use serde::{Deserialize, Serialize};
@@ -43,6 +43,11 @@ pub struct MathFigure {
     pub next_constraint_id: usize,
     /// Constructed points and the rule they follow when other points move
     pub derived: Vec<Derived>,
+    /// Ellipses (projected circles: bases of cones and cylinders, the equator of a sphere)
+    pub ellipses: Vec<GeomEllipse>,
+    /// The drawing of a solid in space: its edges crossing on the page do not meet,
+    /// so no intersection points or triangle centers are added automatically
+    pub spatial: bool,
 }
 
 impl Default for MathFigure {
@@ -58,6 +63,8 @@ impl Default for MathFigure {
             next_circle_id: 1,
             next_constraint_id: 1,
             derived: Vec::new(),
+            ellipses: Vec::new(),
+            spatial: false,
         }
     }
 }
@@ -617,6 +624,9 @@ impl MathFigure {
         segments: &[(Vector2, Vector2)],
         circles: &[(Vector2, f64)],
     ) -> Vec<PointId> {
+        if self.spatial {
+            return Vec::new();
+        }
         const TANGENT_TOL: f64 = 1.5;
         let on_segment = |x: Vector2, a: Vector2, b: Vector2| {
             let d = b - a;
@@ -788,6 +798,9 @@ impl MathFigure {
     /// Automatically compute all intersections (line-line, line-circle, circle-circle)
     /// and add new labeled intersection points to the figure.
     pub fn auto_detect_intersections(&mut self) -> Vec<PointId> {
+        if self.spatial {
+            return Vec::new();
+        }
         let mut new_points = Vec::new();
         let tolerance = 0.5;
 
@@ -897,6 +910,9 @@ impl MathFigure {
 
     /// Automatically find any triangle formed by lines and add 4 classical centers (Orthocenter H, etc.)
     pub fn auto_detect_triangles_and_centers(&mut self, add_auxiliary_lines: bool) {
+        if self.spatial {
+            return;
+        }
         // Collect adjacency graph of segments
         let mut adj: HashMap<PointId, Vec<PointId>> = HashMap::new();
         for line in self.lines.values() {
@@ -1020,6 +1036,33 @@ impl Transformable for MathFigure {
     }
 }
 
+impl MathFigure {
+    /// Points along each visible ellipse, with whether they lie on its hidden arc.
+    pub fn ellipse_samples(&self, e: &GeomEllipse, n: usize) -> Option<Vec<(Vector2, bool)>> {
+        let c = self.points.get(&e.center)?.pos;
+        let a = self.points.get(&e.end_a)?.pos;
+        let b = self.points.get(&e.end_b)?.pos;
+        Some(
+            (0..=n)
+                .map(|i| {
+                    let t = std::f64::consts::TAU * i as f64 / n as f64;
+                    (GeomEllipse::at(c, a, b, t), e.is_hidden(t))
+                })
+                .collect(),
+        )
+    }
+
+    /// Bounding box of an ellipse.
+    fn ellipse_bounds(&self, e: &GeomEllipse) -> Option<Aabb> {
+        let pts = self.ellipse_samples(e, 48)?;
+        let mut aabb = Aabb::new(pts[0].0, pts[0].0);
+        for (p, _) in pts {
+            aabb.take_point(p);
+        }
+        Some(aabb)
+    }
+}
+
 impl Shapeable for MathFigure {
     fn bounds(&self) -> Aabb {
         if self.points.is_empty() {
@@ -1038,6 +1081,12 @@ impl Shapeable for MathFigure {
                 let r = circ.radius;
                 aabb.take_point(c.pos + Vector2::new(r, r));
                 aabb.take_point(c.pos - Vector2::new(r, r));
+            }
+        }
+
+        for e in &self.ellipses {
+            if let Some(b) = self.ellipse_bounds(e) {
+                aabb.merge(&b);
             }
         }
 
@@ -1073,6 +1122,8 @@ impl Shapeable for MathFigure {
             }
         }
 
+        hitboxes.extend(self.ellipses.iter().filter_map(|e| self.ellipse_bounds(e)));
+
         if hitboxes.is_empty() {
             hitboxes.push(self.bounds());
         }
@@ -1096,6 +1147,16 @@ impl Shapeable for MathFigure {
             if let Some(c) = self.points.get(&circ.center) {
                 let circle = kurbo::Circle::new(kurbo::Point::new(c.pos.x, c.pos.y), circ.radius);
                 path.extend(circle.to_path(0.1));
+            }
+        }
+
+        // Add ellipses
+        for e in &self.ellipses {
+            if let Some(pts) = self.ellipse_samples(e, 48) {
+                path.move_to(kurbo::Point::new(pts[0].0.x, pts[0].0.y));
+                for (p, _) in &pts[1..] {
+                    path.line_to(kurbo::Point::new(p.x, p.y));
+                }
             }
         }
 

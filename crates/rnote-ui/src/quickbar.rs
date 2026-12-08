@@ -36,6 +36,7 @@ pub(crate) fn build(appwindow: &RnAppWindow, bar: &GtkBox) {
         bar.append(&tool_button(icon, target, tip));
     }
     bar.append(&shapes_button());
+    bar.append(&solids_button());
     bar.append(&tool_button(
         "shapebuilder-coordsystem2d-symbolic",
         "coords",
@@ -61,19 +62,48 @@ fn tool_button(icon: &str, target: &str, tip: &str) -> Button {
 
 /// Triangle kinds, quadrilaterals and regular polygons, drawn by dragging their bounding box.
 fn shapes_button() -> MenuButton {
-    let shapes = [
-        ("triangle", "Tam giác"),
-        ("right_triangle", "Tam giác vuông"),
-        ("isosceles_triangle", "Tam giác cân"),
-        ("equilateral_triangle", "Tam giác đều"),
-        ("square", "Hình vuông"),
-        ("rectangle", "Hình chữ nhật"),
-        ("parallelogram", "Hình bình hành"),
-        ("rhombus", "Hình thoi"),
-        ("trapezoid", "Hình thang"),
-        ("pentagon", "Ngũ giác đều"),
-        ("hexagon", "Lục giác đều"),
-    ];
+    shape_menu(
+        &[
+            ("triangle", "Tam giác"),
+            ("right_triangle", "Tam giác vuông"),
+            ("isosceles_triangle", "Tam giác cân"),
+            ("equilateral_triangle", "Tam giác đều"),
+            ("square", "Hình vuông"),
+            ("rectangle", "Hình chữ nhật"),
+            ("parallelogram", "Hình bình hành"),
+            ("rhombus", "Hình thoi"),
+            ("trapezoid", "Hình thang"),
+            ("pentagon", "Ngũ giác đều"),
+            ("hexagon", "Lục giác đều"),
+        ],
+        "quickbar-shapes-symbolic",
+        "Tam giác, tứ giác, đa giác đều (T)",
+        "kéo để vẽ, đỉnh không tự đặt tên",
+    )
+}
+
+/// Solids in space, drawn by dragging their bounding box: hidden edges come out dashed.
+fn solids_button() -> MenuButton {
+    shape_menu(
+        &[
+            ("cube", "Lập phương"),
+            ("cuboid", "Hộp chữ nhật"),
+            ("triangular_prism", "Lăng trụ tam giác"),
+            ("tetrahedron", "Tứ diện"),
+            ("triangular_pyramid", "Chóp tam giác"),
+            ("square_pyramid", "Chóp tứ giác"),
+            ("cone", "Hình nón"),
+            ("cylinder", "Hình trụ"),
+            ("sphere", "Mặt cầu"),
+        ],
+        "quickbar-solids-symbolic",
+        "Hình không gian: lập phương, lăng trụ, chóp, nón, trụ, cầu",
+        "kéo để vẽ (giữ Shift: giữ tỉ lệ), cạnh khuất tự vẽ nét đứt, kéo đỉnh để đổi hình",
+    )
+}
+
+/// A drop-down of shape kinds for the triangle tool ("shape:<kind>").
+fn shape_menu(shapes: &[(&str, &str)], icon: &str, tip: &str, hint: &str) -> MenuButton {
     let grid = gtk4::Grid::builder()
         .row_spacing(4)
         .column_spacing(4)
@@ -83,7 +113,7 @@ fn shapes_button() -> MenuButton {
         .margin_end(8)
         .build();
     let popover = Popover::builder().child(&grid).build();
-    for (i, (kind, name)) in shapes.into_iter().enumerate() {
+    for (i, &(kind, name)) in shapes.iter().enumerate() {
         let content = GtkBox::new(Orientation::Vertical, 2);
         content.append(&gtk4::Image::from_icon_name(&format!(
             "mathshape-{kind}-symbolic"
@@ -93,7 +123,7 @@ fn shapes_button() -> MenuButton {
         content.append(&label);
         let b = Button::builder()
             .child(&content)
-            .tooltip_text(format!("{name}: kéo để vẽ, đỉnh không tự đặt tên"))
+            .tooltip_text(format!("{name}: {hint}"))
             .action_name("win.math-tool")
             .action_target(&format!("shape:{kind}").to_variant())
             .width_request(92)
@@ -107,8 +137,8 @@ fn shapes_button() -> MenuButton {
         grid.attach(&b, (i % 4) as i32, (i / 4) as i32, 1, 1);
     }
     let mb = MenuButton::builder()
-        .icon_name("quickbar-shapes-symbolic")
-        .tooltip_text("Tam giác, tứ giác, đa giác đều (T)")
+        .icon_name(icon)
+        .tooltip_text(tip)
         .popover(&popover)
         .build();
     mb.add_css_class("flat");

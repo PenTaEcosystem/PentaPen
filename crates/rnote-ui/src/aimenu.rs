@@ -154,7 +154,16 @@ Coordinate plane (hệ trục Oxy), function graphs (đồ thị hàm số), var
   Choose the window so extrema, intercepts and asymptotes are visible.
 - "tables": [{"f": "(2*x+1)/(x-1)"}] draws only the variation table of f.
 - "domain": ["-pi", "pi"] in a graph or table limits the curve and the table to [a, b] (miền khảo sát); use it when the user names an interval, and for trig functions (one or two periods).
-- Points, lines and constructions still work on the axes (e.g. A, B on the plane, segment AB, midpoint)."#;
+- Points, lines and constructions still work on the axes (e.g. A, B on the plane, segment AB, midpoint).
+Solid geometry (hình không gian): draw solids with "solids", never with hand-placed points:
+- "solids": [{"kind": "square_pyramid", "names": ["S", "A", "B", "C", "D"], "apex": "center", "foot": "O", "diagonals": true, "x": 0, "y": 0, "width": 260, "height": 260}]
+- kinds and the order of "names": "cube" and "cuboid" [A,B,C,D,A',B',C',D'] (ABCD.A'B'C'D', ABCD the bottom), "triangular_prism" [A,B,C,A',B',C'], "tetrahedron" [A,B,C,D] (A on top), "triangular_pyramid" [S,A,B,C], "square_pyramid" [S,A,B,C,D], "cone" [S,O] (apex, base center), "cylinder" [O,O'] (bottom and top centers), "sphere" [O].
+- "apex": "center" puts the apex above the center of the base (hình chóp đều); "apex": "A" (the first base vertex) puts it right above A, for "SA vuông góc với đáy".
+- "foot": a name for the center of the base; a pyramid also gets its dashed height to it. "diagonals": true draws AC and BD of a quadrilateral base.
+- x, y: the center of the drawing (canvas pixels, near the anchor); width, height: its size (180-320 px).
+- The drawing is the textbook parallel projection: edges hidden behind the solid come out dashed by themselves.
+- Then use constructions (midpoint of [S,C], intersection points...) and "lines" as usual on the solid's points; a line inside the solid or behind a face is "dashed".
+- Never use "axes" with solids."#;
 
 #[derive(serde::Deserialize, Debug, Default)]
 #[serde(default)]
@@ -175,6 +184,71 @@ struct GeometryJson {
     axes: Option<JsonAxes>,
     graphs: Vec<JsonGraph>,
     tables: Vec<JsonGraph>,
+    /// Solids in space
+    solids: Vec<JsonSolid>,
+}
+
+#[derive(serde::Deserialize, Debug, Clone)]
+struct JsonSolid {
+    kind: String,
+    #[serde(default)]
+    names: Vec<String>,
+    /// "center", or the name of the base vertex the apex stands above
+    #[serde(default)]
+    apex: Option<String>,
+    #[serde(default)]
+    foot: Option<String>,
+    #[serde(default)]
+    diagonals: bool,
+    #[serde(default)]
+    x: f64,
+    #[serde(default)]
+    y: f64,
+    #[serde(default)]
+    width: Option<f64>,
+    #[serde(default)]
+    height: Option<f64>,
+}
+
+impl JsonSolid {
+    /// The solid this asks for, or why not.
+    fn spec(&self) -> Result<rnote_compose::geometry::SolidSpec, String> {
+        use rnote_compose::geometry::{ApexFoot, SolidKind, SolidSpec};
+        let k = self.kind.trim().to_lowercase().replace([' ', '-'], "_");
+        let kind = match k.as_str() {
+            "cube" | "lap_phuong" => SolidKind::Cube,
+            "cuboid" | "box" | "rectangular_box" | "hinh_hop" => SolidKind::Cuboid,
+            "triangular_prism" | "prism" | "lang_tru" => SolidKind::TriangularPrism,
+            "tetrahedron" | "tu_dien" => SolidKind::Tetrahedron,
+            "triangular_pyramid" => SolidKind::TriangularPyramid,
+            "square_pyramid" | "pyramid" | "quadrilateral_pyramid" => SolidKind::SquarePyramid,
+            "cone" | "non" => SolidKind::Cone,
+            "cylinder" | "tru" => SolidKind::Cylinder,
+            "sphere" | "ball" | "cau" => SolidKind::Sphere,
+            _ => return Err(format!("không biết khối '{}'", self.kind)),
+        };
+        let first_base = match kind {
+            SolidKind::TriangularPyramid | SolidKind::SquarePyramid => self.names.get(1),
+            SolidKind::Tetrahedron => self.names.get(1),
+            _ => None,
+        };
+        let apex = match self.apex.as_deref().map(str::trim) {
+            Some(a)
+                if !a.eq_ignore_ascii_case("center")
+                    && (first_base.is_none_or(|b| b.trim().eq_ignore_ascii_case(a))) =>
+            {
+                ApexFoot::FirstVertex
+            }
+            _ => ApexFoot::Center,
+        };
+        Ok(SolidSpec {
+            kind,
+            names: self.names.iter().map(|n| n.trim().to_string()).collect(),
+            apex,
+            foot: self.foot.clone(),
+            diagonals: self.diagonals,
+        })
+    }
 }
 
 #[derive(serde::Deserialize, Debug, Default, Clone)]
@@ -335,6 +409,13 @@ fn referenced_names(geom: &GeometryJson) -> Vec<String> {
         .points
         .iter()
         .map(|p| key(&p.name))
+        .chain(geom.solids.iter().flat_map(|s| {
+            s.names
+                .iter()
+                .chain(s.foot.iter())
+                .map(|n| key(n))
+                .collect::<Vec<_>>()
+        }))
         .chain(geom.constructions.iter().flat_map(|c| {
             c.name
                 .iter()
@@ -406,6 +487,8 @@ fn remove_elements(fig: &mut MathFigure, geom: &GeometryJson) -> bool {
                 .retain(|_, c| c.center != pid && c.through_point != Some(pid));
             fig.right_angles
                 .retain(|m| m.vertex != pid && m.arm1 != pid && m.arm2 != pid);
+            fig.ellipses
+                .retain(|e| ![e.center, e.end_a, e.end_b].contains(&pid));
         }
     }
     // Unnamed helper points (intersections, line ends) left without any line or circle go too
@@ -419,6 +502,12 @@ fn remove_elements(fig: &mut MathFigure, geom: &GeometryJson) -> bool {
                 .flat_map(|c| [Some(c.center), c.through_point])
                 .flatten(),
         )
+        .chain(
+            fig.ellipses
+                .iter()
+                .flat_map(|e| [e.center, e.end_a, e.end_b]),
+        )
+        .chain(fig.derived.iter().flat_map(|d| d.how.inputs()))
         .collect();
     if (fig.lines.len(), fig.circles.len()) != (before.1, before.2) || fig.points.len() != before.0
     {
@@ -566,7 +655,31 @@ fn apply_geometry_to_figure(
         }
     }
 
-    // 3. Points (update existing point position in-place or add new point)
+    // 3. Solids, so points, lines and constructions can use their vertices
+    for solid in &geom.solids {
+        match solid.spec() {
+            Ok(spec) => {
+                let size = Vector2::new(
+                    solid.width.unwrap_or(260.0).clamp(60.0, 800.0),
+                    solid.height.unwrap_or(240.0).clamp(60.0, 800.0),
+                );
+                let center = Vector2::new(solid.x, solid.y);
+                let before: std::collections::HashSet<PointId> =
+                    fig.points.keys().copied().collect();
+                fig.build_solid(&spec, center - size * 0.5, center + size * 0.5, false);
+                for (&id, pt) in &fig.points {
+                    if !before.contains(&id)
+                        && let Some(ref lbl) = pt.label
+                    {
+                        ids.insert(key(lbl), id);
+                    }
+                }
+            }
+            Err(e) => warnings.push(e),
+        }
+    }
+
+    // 4. Points (update existing point position in-place or add new point)
     for p in &geom.points {
         let kp = key(&p.name);
         let new_pos = Vector2::new(p.x, p.y);
@@ -1929,6 +2042,30 @@ mod tests {
         )
         .unwrap();
         assert!(referenced_names(&fresh).is_empty());
+    }
+
+    #[test]
+    fn builds_a_pyramid_with_sa_perpendicular_and_a_midpoint() {
+        let geom = parse_geometry(
+            r#"{"explanation": "Hình chóp S.ABCD, SA ⊥ (ABCD)",
+                "solids": [{"kind": "square_pyramid", "names": ["S", "A", "B", "C", "D"],
+                            "apex": "A", "diagonals": true, "x": 400, "y": 300}],
+                "constructions": [{"op": "midpoint", "of": ["S", "C"], "name": "M"}],
+                "lines": [{"p1": "A", "p2": "M", "style": "dashed"}]}"#,
+        )
+        .unwrap();
+        assert!(referenced_names(&geom).is_empty());
+        let (fig, warnings) = build_figure(&geom, &[]);
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert!(fig.spatial);
+        let p = |n: &str| fig.points[&fig.find_point_by_label(n).unwrap()].pos;
+        assert!((p("S").x - p("A").x).abs() < 1e-6);
+        assert!((p("M") - (p("S") + p("C")) * 0.5).length() < 1e-6);
+        // SA, SB, SC, SD, the base, its diagonals and AM
+        assert_eq!(fig.lines.len(), 4 + 4 + 2 + 1);
+
+        let bad = parse_geometry(r#"{"solids": [{"kind": "dodecahedron"}]}"#).unwrap();
+        assert_eq!(build_figure(&bad, &[]).1.len(), 1);
     }
 
     #[test]

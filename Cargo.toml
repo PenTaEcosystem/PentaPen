@@ -14,11 +14,11 @@ homepage = "https://rnote.flxzt.net"
 license = "GPL-3.0-or-later"
 repository = "https://github.com/flxzt/rnote"
 rust-version = "1.89"
-version = "0.20.2"
+version = "0.21.0"
 
 [workspace.dependencies]
-rnote-compose = { version = "0.20.2", path = "crates/rnote-compose" }
-rnote-engine = { version = "0.20.2", path = "crates/rnote-engine" }
+rnote-compose = { version = "0.21.0", path = "crates/rnote-compose" }
+rnote-engine = { version = "0.21.0", path = "crates/rnote-engine" }
 
 adw = { version = "0.9.2", package = "libadwaita", features = ["v1_9"] }
 anyhow = "1.0"
@@ -109,5 +109,6 @@ opt-level = 2
 codegen-units = 1
 lto = "fat"
 opt-level = 3
-# We want to be able to debug in the release build as well
-debug = true
+# No debug info in what we ship: it made the Windows exe ~245 MB. Panics still name the functions.
+debug = false
+strip = "debuginfo"

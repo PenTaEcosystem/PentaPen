@@ -5,9 +5,10 @@ use gtk4::{
     glib, pango, prelude::*, subclass::prelude::*,
 };
 use p2d::math::Vector2;
-use rnote_compose::Shape;
 use rnote_compose::geometry::triangle::TriangleCenterType;
 use rnote_compose::geometry::{LineStyle, MathFigure, PointId};
+use rnote_compose::shapes::Shapeable;
+use rnote_compose::{Shape, Transformable};
 use rnote_engine::graph::{Function, GraphFrame};
 use rnote_engine::store::StrokeKey;
 use std::cell::{Cell, RefCell};
@@ -128,9 +129,12 @@ Reply with ONLY one JSON object (no markdown, no prose outside it):
  "remove_points": ["D"],
  "remove_lines": [{"p1": "A", "p2": "B"}],
  "remove_circles": ["O"],
- "remove_all": false}
+ "remove_all": false,
+ "transforms": [{"figure": "A", "dx": 0, "dy": 0, "scale": 1.0, "rotate": 0}]}
 Rules:
-- Coordinates are canvas pixels, x to the right, y DOWNWARDS. Place the figure around the given anchor, typical size 150-300 px.
+- Coordinates are pixels measured from the anchor (0, 0), x to the right, y DOWNWARDS; existing points are given the same way.
+  Center a new figure on (0, 0) and keep it inside the visible area given in the prompt (typical size 150-300 px).
+  Never shift a new figure to keep clear of other drawings: the app itself puts it at the spot the user chose, or in free room on the screen.
 - Give coordinates only for free points (e.g. the vertices of a triangle). Every derived point must come from a construction so it is exact:
   midpoint of [A,B]; altitude, median, bisector of [A,B,C] (from A to side BC, the foot is named `name`);
   perpendicular of [P,A,B] (foot of the perpendicular from P to line AB);
@@ -138,7 +142,7 @@ Rules:
   tangents of [P,O] with "names": ["B","C"] (tangents from P to the circle centered at O, put that circle in "circles").
 - Constructions run in order and may use points created by earlier ones. Draw sides yourself with "lines".
 - When "Selected shape" is provided in the user prompt, your edits apply DIRECTLY to that selected shape in-place:
-  - Keep `"replace": false` when adding constructions (altitude, median, bisector, circumcircle, incircle, tangents, etc.), adding lines/circles/points, restyling lines/circles, moving specific points (by listing them in `"points"` with new canvas coordinates), resizing an existing circle (by listing its `"center"` and new `"radius"` in `"circles"`), renaming points (`"rename"`), or removing elements (`"remove_points"`, `"remove_lines"`, `"remove_circles"`).
+  - Keep `"replace": false` when adding constructions (altitude, median, bisector, circumcircle, incircle, tangents, etc.), adding lines/circles/points, restyling lines/circles, moving specific points (by listing them in `"points"` with new coordinates), resizing an existing circle (by listing its `"center"` and new `"radius"` in `"circles"`), renaming points (`"rename"`), or removing elements (`"remove_points"`, `"remove_lines"`, `"remove_circles"`).
   - Set `"replace": true` ONLY when the user asks to replace or redraw the entire selected shape into a completely different shape (e.g. "đổi thành hình vuông", "vẽ lại thành tam giác đều").
 - Respect requested lengths and angles. Lengths in cm use the "Scale" given in the user prompt.
 - Deleting (xoá, bỏ, gỡ): list what to delete in "remove_points" (a point with its lines and circles), "remove_lines" (by end point names) and "remove_circles" (by center name); draw nothing else. Without a selected shape this works on every figure on the canvas. "remove_all": true deletes ALL shapes on the canvas (xoá hết, xoá tất cả); use it only when the user asks to delete everything.
@@ -146,6 +150,9 @@ Rules:
 - "ticks": 1, 2 or 3 on a line marks equal segments (kí hiệu các cạnh bằng nhau): equal sides get the same number, e.g. AB = AC both "ticks": 1; 0 removes the marks.
 - To change an existing line (e.g. "make AB dashed"), list it in "lines" with the new style: lines between existing points are restyled, not redrawn.
 - Intersections are added automatically.
+- "transforms" moves, scales or turns a WHOLE figure, named by any one of its points ("figure": "" is the selected shape):
+  "dx", "dy" in pixels (y down), "scale" about its middle (2 = twice as big), "rotate" in degrees counterclockwise about its middle.
+  Use it for "dời hình", "di chuyển hình", "phóng to", "thu nhỏ", "xoay hình" instead of moving points one by one.
 Coordinate plane (hệ trục Oxy), function graphs (đồ thị hàm số), variation tables (bảng biến thiên):
 - "axes": {"x_min": -5, "x_max": 5, "y_min": -5, "y_max": 5, "unit": 40} draws Oxy with O at the anchor.
   With "axes" (or "graphs"), ALL "points" coordinates are in axis units with y UPWARDS: A(1; 2) is {"name": "A", "x": 1, "y": 2}.
@@ -160,7 +167,7 @@ Solid geometry (hình không gian): draw solids with "solids", never with hand-p
 - kinds and the order of "names": "cube" and "cuboid" [A,B,C,D,A',B',C',D'] (ABCD.A'B'C'D', ABCD the bottom), "triangular_prism" [A,B,C,A',B',C'], "tetrahedron" [A,B,C,D] (A on top), "triangular_pyramid" [S,A,B,C], "square_pyramid" [S,A,B,C,D], "cone" [S,O] (apex, base center), "cylinder" [O,O'] (bottom and top centers), "sphere" [O].
 - "apex": "center" puts the apex above the center of the base (hình chóp đều); "apex": "A" (the first base vertex) puts it right above A, for "SA vuông góc với đáy".
 - "foot": a name for the center of the base; a pyramid also gets its dashed height to it. "diagonals": true draws AC and BD of a quadrilateral base.
-- x, y: the center of the drawing (canvas pixels, near the anchor); width, height: its size (180-320 px).
+- x, y: the center of the drawing, measured from the anchor (usually 0, 0); width, height: its size (180-320 px).
 - The drawing is the textbook parallel projection: edges hidden behind the solid come out dashed by themselves.
 - Then use constructions (midpoint of [S,C], intersection points...) and "lines" as usual on the solid's points; a line inside the solid or behind a face is "dashed".
 - Never use "axes" with solids."#;
@@ -186,6 +193,88 @@ struct GeometryJson {
     tables: Vec<JsonGraph>,
     /// Solids in space
     solids: Vec<JsonSolid>,
+    /// Whole figures moved, scaled or turned
+    transforms: Vec<JsonTransform>,
+}
+
+impl GeometryJson {
+    /// Whether "points" are in axis units on a drawn Oxy plane, not in pixels from the anchor.
+    fn on_axes(&self) -> bool {
+        self.axes.is_some() || !self.graphs.is_empty()
+    }
+
+    /// Turn the reply's pixel coordinates, measured from the anchor, into page coordinates.
+    fn offset_by(&mut self, anchor: Vector2) {
+        for p in &mut self.points {
+            (p.x, p.y) = (p.x + anchor.x, p.y + anchor.y);
+        }
+        for s in &mut self.solids {
+            (s.x, s.y) = (s.x + anchor.x, s.y + anchor.y);
+        }
+    }
+
+    /// Whether the reply draws a figure of its own, tied to no point already on the page,
+    /// so it can go wherever the user wants it or there is room. A reply that repeats a point
+    /// of the page where it is (to build on it) is tied to it. Points in page coordinates.
+    fn stands_alone(&self, existing: &[(String, Vector2)]) -> bool {
+        let repeats = |p: &JsonPoint| {
+            existing.iter().any(|(n, q)| {
+                n.trim().eq_ignore_ascii_case(p.name.trim())
+                    && (Vector2::new(p.x, p.y) - *q).length() < 2.0
+            })
+        };
+        !self.on_axes() && referenced_names(self).is_empty() && !self.points.iter().any(repeats)
+    }
+}
+
+/// Moving, scaling or turning a whole figure.
+#[derive(serde::Deserialize, Debug, Default)]
+#[serde(default)]
+struct JsonTransform {
+    /// The name of any point of the figure; empty for the selected figure
+    figure: String,
+    dx: f64,
+    dy: f64,
+    /// About the middle of the figure, 1 (or nothing) keeps its size
+    scale: Option<f64>,
+    /// Degrees counterclockwise on screen, about the middle of the figure
+    rotate: f64,
+}
+
+/// The middle of a figure's bounds.
+fn figure_middle(fig: &MathFigure) -> Vector2 {
+    let b = fig.bounds();
+    (b.mins + b.maxs) * 0.5
+}
+
+/// Move a whole figure so that the middle of its bounds is at `center`.
+fn move_figure_to(fig: &mut MathFigure, center: Vector2) {
+    if !fig.points.is_empty() {
+        let d = center - figure_middle(fig);
+        fig.translate(d);
+    }
+}
+
+/// Scale, turn, then move a whole figure as the reply asks.
+fn transform_figure(fig: &mut MathFigure, t: &JsonTransform) {
+    if fig.points.is_empty() {
+        return;
+    }
+    let pivot = figure_middle(fig);
+    if let Some(s) = t.scale.filter(|s| s.is_finite() && *s > 0.0) {
+        let s = s.clamp(0.1, 10.0);
+        fig.translate(-pivot);
+        fig.scale(Vector2::splat(s));
+        fig.translate(pivot);
+    }
+    if t.rotate.is_finite() && t.rotate != 0.0 {
+        // The page's y axis points down, so counterclockwise on screen is a negative angle
+        fig.rotate(-t.rotate.to_radians(), pivot);
+    }
+    if t.dx.is_finite() && t.dy.is_finite() {
+        fig.translate(Vector2::new(t.dx, t.dy));
+    }
+    fig.update_derived();
 }
 
 #[derive(serde::Deserialize, Debug, Clone)]
@@ -1029,6 +1118,9 @@ mod imp {
             Rc<RefCell<Option<(crate::RnCanvas, rnote_engine::engine::DrawAnimation)>>>,
         /// Margins (end, bottom) and pointer position in the parent when a drag started
         pub(crate) drag_origin: Cell<(i32, i32, f64, f64)>,
+        /// Where the user tapped an empty part of the board to say where to draw, until the
+        /// next request is sent
+        pub(crate) picked_spot: Cell<Option<Vector2>>,
     }
 
     #[glib::object_subclass]
@@ -1193,10 +1285,14 @@ impl RnAiMenu {
             .map(|(name, p)| ((p - pos).length(), name))
             .filter(|(d, _)| *d <= reach)
             .min_by(|a, b| a.0.total_cmp(&b.0));
-        // Nothing is added to the board: the prompt gets the point's name or its position
+        // Nothing is added to the board: the prompt gets the point's name, or the spot is
+        // where the next new drawing goes
         let text = match nearest {
             Some((_, name)) => format!("điểm {name} "),
-            None => format!("tại toạ độ ({:.0}, {:.0}) ", pos.x, pos.y),
+            None => {
+                imp.picked_spot.set(Some(pos));
+                "ở vị trí đã chọn ".to_string()
+            }
         };
         self.flash_marker(&canvas, pos);
         imp.prompt_view.buffer().insert_at_cursor(&text);
@@ -1314,30 +1410,49 @@ impl RnAiMenu {
             .and_then(|w| w.upgrade())
     }
 
+    /// Where the next new drawing goes, if the user said: the spot they tapped with the pick
+    /// button, or else the center they chose while it is on screen.
+    fn chosen_spot(&self, engine: &rnote_engine::Engine) -> Option<Vector2> {
+        let view = engine.camera.viewport();
+        let on_screen = |p: &Vector2| {
+            p.x >= view.mins.x && p.x <= view.maxs.x && p.y >= view.mins.y && p.y <= view.maxs.y
+        };
+        self.imp()
+            .picked_spot
+            .get()
+            .or_else(|| engine.last_center_point().map(|(p, _)| p).filter(on_screen))
+    }
+
     pub(crate) fn update_center_status(&self) {
         let imp = self.imp();
         if let Some(canvas) = self.appwindow().and_then(|w| w.active_tab_canvas()) {
             let engine = canvas.engine_ref();
             if let Some((_, summary)) = engine.selected_shape_summary() {
                 imp.center_status_label.set_markup(&format!(
-                    "Đang chọn: <b>{}</b> — AI sẽ chỉnh sửa trực tiếp trên hình này",
+                    "Đang chọn: <b>{}</b> — AI sẽ sửa, dời, xoay, phóng to trực tiếp trên hình này",
                     glib::markup_escape_text(&summary),
                 ));
                 return;
             }
-            if let Some((pos, lbl)) = engine.last_center_point() {
+            if imp.picked_spot.get().is_some() {
+                imp.center_status_label
+                    .set_markup("Hình mới sẽ vẽ <b>đúng chỗ anh/chị vừa chạm</b> trên bảng");
+                return;
+            }
+            if self.chosen_spot(&engine).is_some()
+                && let Some((_, lbl)) = engine.last_center_point()
+            {
                 let name = lbl.unwrap_or_else(|| "O".to_string());
                 imp.center_status_label.set_markup(&format!(
-                    "Tâm đang chọn: <b>{}</b> ({:.0}, {:.0})",
+                    "Hình mới sẽ vẽ quanh tâm <b>{}</b>",
                     glib::markup_escape_text(&name),
-                    pos.x,
-                    pos.y
                 ));
                 return;
             }
         }
-        imp.center_status_label
-            .set_markup("Chưa chọn hình hoặc tâm (Nhấn vào hình trên bảng để sửa trực tiếp)");
+        imp.center_status_label.set_markup(
+            "Hình mới sẽ vẽ vào <b>chỗ trống trên màn hình</b>. Bấm vào một hình để sửa nó,             hoặc nút chấm cạnh ô lệnh rồi chạm chỗ muốn vẽ.",
+        );
     }
 
     fn config_from_ui(&self) -> AiConfig {
@@ -1461,7 +1576,8 @@ impl RnAiMenu {
         self.append_ai_message(
             "<b>Trợ lý Hình học AI</b>\n\
             • Nhấn chọn một hình bất kỳ trên bảng rồi nhập lệnh (vd: <i>kẻ đường cao AH</i>, <i>vẽ đường tròn nội tiếp</i>, <i>đổi cạnh BC thành nét đứt</i>, <i>tăng bán kính lên 120</i>) để AI chỉnh sửa trực tiếp trên hình đó.\n\
-            • Hoặc nhập lệnh vẽ hình mới (vd: <i>vẽ tam giác ABC vuông tại A, AB = 4cm, AC = 3cm</i>).\n\
+            • Hoặc nhập lệnh vẽ hình mới (vd: <i>vẽ tam giác ABC vuông tại A, AB = 4cm, AC = 3cm</i>). Hình mới tự vào chỗ trống trên màn hình; muốn vẽ đúng chỗ nào thì bấm nút chấm cạnh ô lệnh rồi chạm vào chỗ đó.\n\
+            • Dời, xoay, phóng to cả hình (vd: <i>dời tam giác ABC sang phải 3cm</i>, <i>xoay hình 45 độ</i>, <i>phóng to gấp đôi</i>).\n\
             Mở mục <b>Cấu hình API</b> phía trên để thiết lập kết nối.",
         );
 
@@ -1528,6 +1644,7 @@ impl RnAiMenu {
             {
                 let flags = canvas.engine_mut().clear_shape_selection();
                 canvas.engine_mut().last_center_point = None;
+                this.imp().picked_spot.set(None);
                 appwindow.handle_widget_flags(flags, &canvas);
                 this.update_center_status();
             }
@@ -1727,6 +1844,56 @@ impl RnAiMenu {
         }
     }
 
+    /// Where to put the origin O of a coordinate plane so the whole plane lands in free room on
+    /// screen, near `near`.
+    fn free_spot_for_plane(&self, f: &GraphFrame, near: Vector2) -> Vector2 {
+        let Some(canvas) = self.appwindow().and_then(|w| w.active_tab_canvas()) else {
+            return near;
+        };
+        let (x0, x1) = f.x_range;
+        let (y0, y1) = f.y_range;
+        let size = Vector2::new(x1 - x0, y1 - y0) * f.unit;
+        // From O to the middle of the plane (the page's y axis points down)
+        let middle = Vector2::new((x0 + x1) * 0.5, -(y0 + y1) * 0.5) * f.unit;
+        canvas.engine_ref().free_spot_in_view(size, near + middle) - middle
+    }
+
+    /// Move, scale or turn whole figures on the page, each found by one of its point names.
+    /// Returns how many changed, and what could not be done.
+    fn transform_figures(&self, transforms: &[&JsonTransform]) -> (usize, Vec<String>) {
+        let mut warnings = Vec::new();
+        let mut done = 0;
+        let Some(appwindow) = self.appwindow() else {
+            return (done, warnings);
+        };
+        let Some(canvas) = appwindow.active_tab_canvas() else {
+            return (done, warnings);
+        };
+        for t in transforms {
+            let name = t.figure.trim();
+            if name.is_empty() {
+                warnings.push("chưa chọn hình để dời/xoay".to_string());
+                continue;
+            }
+            let found = {
+                let engine = canvas.engine_ref();
+                engine
+                    .figure_with_points(&[name.to_string()])
+                    .and_then(|key| Some((key, engine.stroke_as_math_figure(key)?)))
+            };
+            let Some((key, mut fig)) = found else {
+                warnings.push(format!("không thấy hình có điểm {name}"));
+                continue;
+            };
+            self.finish_drawing();
+            transform_figure(&mut fig, t);
+            let flags = canvas.engine_mut().update_shape_with_figure(key, fig);
+            appwindow.handle_widget_flags(flags, &canvas);
+            done += 1;
+        }
+        (done, warnings)
+    }
+
     fn handle_user_prompt(&self, prompt: &str) {
         self.append_user_message(prompt);
 
@@ -1747,21 +1914,28 @@ impl RnAiMenu {
         }
 
         // Check if the user has clicked/selected a shape on the canvas to edit in-place
-        let (selected_target, anchor, existing, (lines, circles), cm) = {
+        // The spot the user tapped is used by this request only
+        let (selected_target, anchor, spot, view_size, existing, (lines, circles), cm) = {
             let engine = canvas.engine_ref();
             let sel = engine.selected_shape_key().and_then(|key| {
                 let (origin, ctx) = engine.selected_shape_ai_context(key)?;
                 let fig = engine.stroke_as_math_figure(key)?;
                 Some((key, origin, ctx, fig))
             });
+            let spot = self.chosen_spot(&engine);
+            self.imp().picked_spot.set(None);
+            // Every coordinate the AI sees and gives is measured from here
             let anchor = sel
                 .as_ref()
                 .map(|(_, origin, _, _)| *origin)
-                .or_else(|| engine.last_center_point().map(|(p, _)| p))
+                .or(spot)
                 .unwrap_or_else(|| engine.camera.viewport_center());
+            let view = engine.camera.viewport();
             (
                 sel,
                 anchor,
+                spot,
+                view.maxs - view.mins,
                 engine.named_figure_points(),
                 engine.named_figure_lines_and_circles(),
                 // The same scale as the circle radius dialog
@@ -1773,7 +1947,7 @@ impl RnAiMenu {
         } else {
             existing
                 .iter()
-                .map(|(n, p)| format!("{n}({:.0}, {:.0})", p.x, p.y))
+                .map(|(n, p)| format!("{n}({:.0}, {:.0})", p.x - anchor.x, p.y - anchor.y))
                 .collect::<Vec<_>>()
                 .join(", ")
         };
@@ -1794,16 +1968,23 @@ impl RnAiMenu {
                 },
             )
         };
+        let anchor_is = if selected_target.is_some() {
+            "the middle of the selected shape"
+        } else if spot.is_some() {
+            "the spot the user chose for the drawing"
+        } else {
+            "the middle of the screen"
+        };
+        let frame = format!(
+            "Anchor (0, 0): {anchor_is}. Visible area: {:.0} x {:.0} px. Scale: 1 cm = {cm:.1} px.",
+            view_size.x, view_size.y
+        );
         let user = if let Some((_, _, ref shape_ctx, _)) = selected_target {
             format!(
-                "Anchor: ({:.0}, {:.0}). Scale: 1 cm = {cm:.1} px.\nSelected shape (modify this shape in-place): {shape_ctx}.\nExisting canvas points: {existing_desc}.\n\nRequest: {prompt}",
-                anchor.x, anchor.y
+                "{frame}\nSelected shape (modify this shape in-place): {shape_ctx}.\nExisting canvas points: {existing_desc}.\n\nRequest: {prompt}"
             )
         } else {
-            format!(
-                "Anchor: ({:.0}, {:.0}). Scale: 1 cm = {cm:.1} px.\nExisting points: {existing_desc}.\n\nRequest: {prompt}",
-                anchor.x, anchor.y
-            )
+            format!("{frame}\nExisting points: {existing_desc}.\n\nRequest: {prompt}")
         };
 
         self.append_ai_message(&format!(
@@ -1843,6 +2024,11 @@ impl RnAiMenu {
             };
 
             let explanation = geom.explanation.clone().unwrap_or_default();
+            // Pixels from the anchor become page coordinates (axis units are turned when the
+            // plane is drawn)
+            if !geom.on_axes() {
+                geom.offset_by(anchor);
+            }
             // "Delete everything": the page is cleared first, a selection no longer matters
             let mut removed = 0;
             let selected_target = if geom.remove_all {
@@ -1877,12 +2063,26 @@ impl RnAiMenu {
             });
             // Everything the reply adds, replayed stroke by stroke at the end
             let mut drawn = Vec::new();
-            let (drew_graph, graph_warnings) = this.draw_graphs(&mut geom, anchor, &mut drawn);
+            let graph_at = match (&selected_target, spot, graph_frame(&geom, Vector2::ZERO)) {
+                (None, None, Some(f)) => this.free_spot_for_plane(&f, anchor),
+                _ => anchor,
+            };
+            let (drew_graph, graph_warnings) = this.draw_graphs(&mut geom, graph_at, &mut drawn);
 
             // Case 1: Editing a clicked/selected shape in-place!
             if let Some((sel_key, _, _, mut target_fig)) = selected_target {
                 let before = target_fig.clone();
-                let warnings = apply_geometry_to_figure(&mut target_fig, &geom, &existing);
+                let mut warnings = apply_geometry_to_figure(&mut target_fig, &geom, &existing);
+                // Transforms of the selected figure; other figures are found by their points
+                let (own, others): (Vec<&JsonTransform>, Vec<&JsonTransform>) =
+                    geom.transforms.iter().partition(|t| {
+                        t.figure.trim().is_empty()
+                            || target_fig.find_point_by_label(t.figure.trim()).is_some()
+                    });
+                for t in own {
+                    transform_figure(&mut target_fig, t);
+                }
+                warnings.extend(this.transform_figures(&others).1);
                 if let Some(appwindow) = this.appwindow()
                     && let Some(canvas) = appwindow.active_tab_canvas()
                 {
@@ -1966,7 +2166,35 @@ impl RnAiMenu {
                     !exists
                 });
             }
-            let (fig, warnings) = build_figure(&geom, &existing);
+            let transforms: Vec<&JsonTransform> = geom.transforms.iter().collect();
+            let (transformed, transform_warnings) = this.transform_figures(&transforms);
+            let (mut fig, mut warnings) = build_figure(&geom, &existing);
+            warnings.extend(transform_warnings);
+            if fig.points.is_empty() && transformed > 0 {
+                let mut msg = glib::markup_escape_text(&explanation).to_string();
+                if !warnings.is_empty() {
+                    msg.push_str(&format!(
+                        "\n<i>Bỏ qua: {}</i>",
+                        glib::markup_escape_text(&warnings.join("; "))
+                    ));
+                }
+                this.append_ai_message(&msg);
+                return;
+            }
+            // A figure of its own goes where the user tapped, or else into free room on screen,
+            // whatever coordinates the AI chose
+            if !fig.points.is_empty()
+                && geom.stands_alone(&existing)
+                && let Some(canvas) = this.appwindow().and_then(|w| w.active_tab_canvas())
+            {
+                let to = spot.unwrap_or_else(|| {
+                    let b = fig.bounds();
+                    canvas
+                        .engine_ref()
+                        .free_spot_in_view(b.maxs - b.mins, anchor)
+                });
+                move_figure_to(&mut fig, to);
+            }
             if fig.points.is_empty() && !drew_graph && wants_removal(&geom) {
                 let msg = if removed == 0 {
                     "Không tìm thấy phần cần xoá trên bảng (kiểm tra lại tên điểm)."
@@ -2231,5 +2459,89 @@ mod tests {
         // A plain geometry reply draws no plane
         let plain = parse_geometry(r#"{"points": [{"name": "A", "x": 0, "y": 0}]}"#).unwrap();
         assert!(graph_frame(&plain, Vector2::new(0.0, 0.0)).is_none());
+    }
+
+    #[test]
+    fn replies_are_measured_from_the_anchor() {
+        let mut geom = parse_geometry(
+            r#"{"points": [{"name": "A", "x": -100, "y": 50}],
+                "solids": [{"kind": "cube"}]}"#,
+        )
+        .unwrap();
+        assert!(!geom.on_axes());
+        geom.offset_by(Vector2::new(1000.0, 500.0));
+        assert_eq!((geom.points[0].x, geom.points[0].y), (900.0, 550.0));
+        // A solid without x, y sits on the anchor
+        assert_eq!((geom.solids[0].x, geom.solids[0].y), (1000.0, 500.0));
+        // Axis units are left to the plane
+        let axes =
+            parse_geometry(r#"{"axes": {}, "points": [{"name": "A", "x": 1, "y": 2}]}"#).unwrap();
+        assert!(axes.on_axes());
+    }
+
+    #[test]
+    fn only_figures_of_their_own_are_placed_by_the_app() {
+        let existing = vec![("A".to_string(), Vector2::new(10.0, 20.0))];
+        let new = parse_geometry(
+            r#"{"points": [{"name": "A", "x": 0, "y": 0}, {"name": "B", "x": 100, "y": 0}],
+                "lines": [{"p1": "A", "p2": "B"}]}"#,
+        )
+        .unwrap();
+        assert!(new.stands_alone(&existing));
+        // Builds on A of the page
+        let builds_on =
+            parse_geometry(r#"{"constructions": [{"op": "midpoint", "of": ["A", "B"]}]}"#).unwrap();
+        assert!(!builds_on.stands_alone(&existing));
+        // Repeats A where it is
+        let repeats = parse_geometry(
+            r#"{"points": [{"name": "a", "x": 10, "y": 20}, {"name": "E", "x": 50, "y": 0}]}"#,
+        )
+        .unwrap();
+        assert!(!repeats.stands_alone(&existing));
+    }
+
+    #[test]
+    fn a_new_figure_moves_whole_to_its_spot() {
+        let mut fig = MathFigure::new();
+        let a = fig.add_point(Vector2::new(0.0, 0.0), Some("A".into()));
+        let b = fig.add_point(Vector2::new(200.0, 0.0), Some("B".into()));
+        let c = fig.add_point(Vector2::new(0.0, 100.0), Some("C".into()));
+        fig.add_segment(a, b);
+        fig.add_segment(b, c);
+        fig.add_segment(c, a);
+        move_figure_to(&mut fig, Vector2::new(1000.0, 1000.0));
+        assert!((figure_middle(&fig) - Vector2::new(1000.0, 1000.0)).length() < 1.0);
+        let ab = fig.points[&b].pos - fig.points[&a].pos;
+        assert!((ab - Vector2::new(200.0, 0.0)).length() < 1e-9);
+    }
+
+    #[test]
+    fn transforms_move_scale_and_turn_a_whole_figure() {
+        let mut fig = MathFigure::new();
+        let a = fig.add_point(Vector2::new(0.0, 0.0), Some("A".into()));
+        let b = fig.add_point(Vector2::new(100.0, 0.0), Some("B".into()));
+        let m = fig.add_point(Vector2::new(50.0, 0.0), Some("M".into()));
+        fig.derive(m, rnote_compose::geometry::Derivation::Midpoint { a, b });
+        fig.add_segment(a, b);
+        let pos = |fig: &MathFigure, id| fig.points[&id].pos;
+
+        let reply = parse_geometry(
+            r#"{"transforms": [{"figure": "A", "scale": 2}, {"figure": "A", "rotate": 90},
+                                {"figure": "B", "dx": 10, "dy": -20}]}"#,
+        )
+        .unwrap();
+        transform_figure(&mut fig, &reply.transforms[0]);
+        assert!(((pos(&fig, b) - pos(&fig, a)).length() - 200.0).abs() < 1e-9);
+        let middle = figure_middle(&fig);
+        transform_figure(&mut fig, &reply.transforms[1]);
+        // Counterclockwise on screen: the right end goes up (smaller y)
+        assert!(pos(&fig, b).y < pos(&fig, a).y);
+        assert!((pos(&fig, b).x - pos(&fig, a).x).abs() < 1e-6);
+        assert!((figure_middle(&fig) - middle).length() < 1e-6);
+        let before = pos(&fig, a);
+        transform_figure(&mut fig, &reply.transforms[2]);
+        assert!((pos(&fig, a) - before - Vector2::new(10.0, -20.0)).length() < 1e-9);
+        // The midpoint stays the midpoint
+        assert!((pos(&fig, m) - (pos(&fig, a) + pos(&fig, b)) * 0.5).length() < 1e-9);
     }
 }
